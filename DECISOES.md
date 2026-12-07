@@ -19,3 +19,9 @@ Opções: (A) transação multi-documento, (B) update condicional com compensaç
 ## 3. Observabilidade: a decidir
 
 Opções: imagem tudo-em-um do Grafana (`grafana/otel-lgtm`) ou Prometheus, Loki, Tempo e collector separados.
+
+## 4.NestJS com Common JS e Jest
+
+É o padrão, com maior documentação e menor atrito. VItest não agregaria em nada a mais para esse desafio.
+
+nets 12 é ESM-only, o Jest não carrega ESM por padrão, então o teste roda em modo ESM (useESM), enquanto o buld segue o CJS
