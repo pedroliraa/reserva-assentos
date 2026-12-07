@@ -1,0 +1,352 @@
+openapi: 3.1.0
+info:
+  title: API de Reserva de Assentos
+  version: 1.0.0
+  description: |
+    Contrato do desafio. A implementação deve seguir exatamente os caminhos,
+    códigos de status, headers e formatos descritos aqui: os testes automáticos
+    (pasta `k6/`) dependem deles.
+
+    A API é acessada via balanceador em `http://localhost:8080`, com várias réplicas.
+
+    Todos os erros usam o schema `Error`. Os códigos (`code`) com significado
+    definido pelo contrato são:
+
+    | code | status | quando |
+    |---|---|---|
+    | `VALIDATION_ERROR` | 400 | corpo, parâmetros ou headers inválidos (inclusive `Idempotency-Key` ausente) |
+    | `NOT_FOUND` | 404 | evento ou reserva inexistente |
+    | `SEAT_UNAVAILABLE` | 409 | algum assento pedido não está `AVAILABLE` |
+    | `IDEMPOTENCY_KEY_IN_PROGRESS` | 409 | a primeira requisição com esta chave ainda está em processamento |
+    | `VERSION_MISMATCH` | 412 | `If-Match` não corresponde à versão atual do evento |
+    | `IDEMPOTENCY_KEY_REUSED` | 422 | chave já usada com um corpo diferente |
+    | `PRECONDITION_REQUIRED` | 428 | `PATCH` sem `If-Match` |
+servers:
+  - url: http://localhost:8080
+# A API do desafio não tem autenticação.
+security: []
+tags:
+  - name: Eventos
+    description: Eventos, versões e mapa de assentos
+  - name: Reservas
+    description: Reservas de assentos e status do pagamento
+  - name: Saúde
+    description: Health checks usados pelo balanceador e pelo orquestrador
+
+paths:
+  /events:
+    post:
+      tags: [Eventos]
+      operationId: createEvent
+      summary: Cria um evento e seus assentos
+      description: |
+        Gera `rows × seatsPerRow` assentos, todos `AVAILABLE`. Fileiras são letras
+        a partir de `A`; assentos são numerados a partir de 1 (`A1`, `A2`, …, `B1`, …).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventCreate' }
+      responses:
+        '201':
+          description: Evento criado.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /events/{eventId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Eventos]
+      operationId: getEvent
+      summary: Consulta um evento
+      responses:
+        '200':
+          description: Evento, com os contadores de assentos atuais.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Eventos]
+      operationId: updateEvent
+      summary: Edita nome e/ou data do evento (controle de concorrência otimista)
+      description: |
+        Exige `If-Match` com o `ETag` da versão lida. Em caso de sucesso, `version`
+        aumenta em 1 e um novo `ETag` é devolvido. Reservas nunca alteram `version`.
+        Entre várias edições simultâneas com o mesmo `If-Match`, exatamente uma vence;
+        as demais recebem `412`.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventPatch' }
+      responses:
+        '200':
+          description: Evento atualizado.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412':
+          description: '`VERSION_MISMATCH`: o evento foi alterado depois da versão informada.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: VERSION_MISMATCH, message: 'Versão atual é 3' }
+        '428':
+          description: '`PRECONDITION_REQUIRED`: header `If-Match` ausente.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /events/{eventId}/seats:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Eventos]
+      operationId: listSeats
+      summary: Mapa de assentos do evento
+      responses:
+        '200':
+          description: Todos os assentos do evento.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Seat' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /events/{eventId}/reservations:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      tags: [Reservas]
+      operationId: createReservation
+      summary: Reserva de 1 a 6 assentos (tudo-ou-nada, idempotente)
+      description: |
+        - Se todos os assentos estiverem `AVAILABLE`, cria a reserva `PENDING`, marca os
+          assentos como `HELD` com este `reservationId` e publica o evento para o worker.
+        - Se algum assento não estiver `AVAILABLE`, responde `409 SEAT_UNAVAILABLE` e
+          **nenhum** assento é reservado.
+        - Reenvio com a mesma `Idempotency-Key` e o mesmo corpo de uma reserva já criada:
+          `201` com a mesma reserva (mesmo `id`). Nunca cria uma segunda reserva, mesmo
+          com reenvios simultâneos chegando em réplicas diferentes.
+        - Reenvio enquanto a primeira requisição ainda está em processamento:
+          `409 IDEMPOTENCY_KEY_IN_PROGRESS`, ou aguardar e devolver o resultado da primeira.
+        - Mesma chave com corpo diferente: `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReservationCreate' }
+      responses:
+        '201':
+          description: Reserva criada (ou a mesma reserva, em um reenvio idempotente).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `SEAT_UNAVAILABLE`: algum assento pedido não está disponível.
+            `IDEMPOTENCY_KEY_IN_PROGRESS`: a primeira requisição com esta chave ainda não terminou.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                assentoIndisponivel:
+                  value: { code: SEAT_UNAVAILABLE, message: 'Assento B7 indisponível' }
+                chaveEmProcessamento:
+                  value: { code: IDEMPOTENCY_KEY_IN_PROGRESS, message: 'Requisição em processamento' }
+        '422':
+          description: '`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com um corpo diferente.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /reservations/{reservationId}:
+    parameters:
+      - $ref: '#/components/parameters/ReservationId'
+    get:
+      tags: [Reservas]
+      operationId: getReservation
+      summary: Consulta uma reserva
+      responses:
+        '200':
+          description: Reserva com o status atual.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /health/live:
+    get:
+      tags: [Saúde]
+      operationId: liveness
+      summary: O processo está vivo
+      responses:
+        '200':
+          description: Vivo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /health/ready:
+    get:
+      tags: [Saúde]
+      operationId: readiness
+      summary: Pronto para receber tráfego
+      responses:
+        '200':
+          description: Pronto.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Ainda não está pronto, ou perdeu uma dependência.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+components:
+  parameters:
+    EventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string }
+    ReservationId:
+      name: reservationId
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Identificador único da intenção de compra, gerado pelo cliente.
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Valor do `ETag` lido em `GET /events/{eventId}` (ex. `"3"`).
+      schema: { type: string }
+
+  headers:
+    ETag:
+      description: Versão atual do evento, entre aspas (ex. `"3"`).
+      schema: { type: string, example: '"3"' }
+
+  responses:
+    BadRequest:
+      description: '`VALIDATION_ERROR`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: '`NOT_FOUND`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, examples: [SEAT_UNAVAILABLE] }
+        message: { type: string }
+
+    EventCreate:
+      type: object
+      required: [name, startsAt, rows, seatsPerRow]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        startsAt: { type: string, format: date-time }
+        rows: { type: integer, minimum: 1, maximum: 26 }
+        seatsPerRow: { type: integer, minimum: 1, maximum: 100 }
+
+    EventPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        startsAt: { type: string, format: date-time }
+
+    SeatCounters:
+      type: object
+      required: [total, available, held, sold]
+      properties:
+        total: { type: integer }
+        available: { type: integer }
+        held: { type: integer }
+        sold: { type: integer }
+
+    Event:
+      type: object
+      required: [id, name, startsAt, version, seats]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        startsAt: { type: string, format: date-time }
+        version: { type: integer, minimum: 1 }
+        seats: { $ref: '#/components/schemas/SeatCounters' }
+
+    Seat:
+      type: object
+      required: [id, status, reservationId]
+      properties:
+        id: { type: string, examples: [A1] }
+        status: { type: string, enum: [AVAILABLE, HELD, SOLD] }
+        reservationId:
+          type: [string, 'null']
+          description: Reserva dona do assento quando `HELD` ou `SOLD`; `null` quando `AVAILABLE`.
+
+    ReservationCreate:
+      type: object
+      required: [seatIds]
+      additionalProperties: false
+      properties:
+        seatIds:
+          type: array
+          minItems: 1
+          maxItems: 6
+          uniqueItems: true
+          items: { type: string, pattern: '^[A-Z][1-9][0-9]*$' }
+
+    Reservation:
+      type: object
+      required: [id, eventId, seatIds, status, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        seatIds:
+          type: array
+          items: { type: string }
+        status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, examples: [ok] }
