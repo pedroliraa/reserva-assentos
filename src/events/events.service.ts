@@ -4,8 +4,14 @@ import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
 import { EventDoc } from './event.model';
 import { EventSeatsDoc, SeatState } from './event-seats.model';
-import { CreateEvent, EventResponse, SeatCounters } from './events.schemas';
-import { seatIds } from './seat-ids';
+import {
+  CreateEvent,
+  EventResponse,
+  SeatCounters,
+  SeatResponse,
+  UpdateEvent,
+} from './events.schemas';
+import { compareSeatIds, seatIds } from './seat-ids';
 
 @Injectable()
 export class EventsService {
@@ -61,6 +67,65 @@ export class EventsService {
     if (!event || !seats) throw eventNotFound();
 
     return toEventResponse(event, seats.counters);
+  }
+
+  /**
+   * Edição com concorrência otimista. A garantia vem de um único updateOne
+   * condicional na versão: entre edições simultâneas com a mesma versão,
+   * exatamente uma casa o filtro e as outras recebem 412.
+   */
+  async update(
+    id: string,
+    expectedVersion: number,
+    patch: UpdateEvent,
+  ): Promise<EventResponse> {
+    if (!Types.ObjectId.isValid(id)) throw eventNotFound();
+
+    const set: Partial<Pick<EventDoc, 'name' | 'startsAt'>> = {};
+    if (patch.name !== undefined) set.name = patch.name;
+    if (patch.startsAt !== undefined) set.startsAt = new Date(patch.startsAt);
+
+    const { matchedCount } = await this.events
+      .updateOne(
+        { _id: id, version: expectedVersion },
+        { $set: set, $inc: { version: 1 } },
+      )
+      .exec();
+
+    if (matchedCount === 0) {
+      // A leitura aqui só escolhe o erro (404 ou 412): nada é gravado depois.
+      const current = await this.events
+        .findById(id, { version: 1 })
+        .lean()
+        .exec();
+      if (!current) throw eventNotFound();
+      throw new AppException(
+        HttpStatus.PRECONDITION_FAILED,
+        'VERSION_MISMATCH',
+        `Versão atual é ${current.version}`,
+      );
+    }
+
+    return this.findById(id);
+  }
+
+  /**
+   * Todos os assentos do evento, ordenados por fileira e número (A1, A2, …,
+   * B1, …). Lê só o mapa de assentos; id inválido é 404, como no findById.
+   */
+  async findSeats(id: string): Promise<SeatResponse[]> {
+    if (!Types.ObjectId.isValid(id)) throw eventNotFound();
+
+    const doc = await this.eventSeats.findById(id, { seats: 1 }).lean().exec();
+    if (!doc) throw eventNotFound();
+
+    return Object.entries(doc.seats)
+      .map(([seatId, seat]) => ({
+        id: seatId,
+        status: seat.status,
+        reservationId: seat.reservationId,
+      }))
+      .sort((a, b) => compareSeatIds(a.id, b.id));
   }
 }
 

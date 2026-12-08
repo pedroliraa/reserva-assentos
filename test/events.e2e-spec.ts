@@ -94,5 +94,26 @@ describe('POST /events (e2e)', () => {
       expect(res.body.code).toBe('NOT_FOUND');
     });
   });
+
+  describe('GET /events/:id/seats', () => {
+    it('lista os assentos em ordem, todos AVAILABLE', async () => {
+      const criado = await request(app.getHttpServer())
+        .post('/events')
+        .send({ name: 'Show', startsAt: '2027-01-01T20:00:00Z', rows: 2, seatsPerRow: 3 });
+
+      const res = await request(app.getHttpServer()).get(`/events/${criado.body.id}/seats`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveLength(6);
+      expect(res.body[0]).toEqual({ id: 'A1', status: 'AVAILABLE', reservationId: null });
+      expect(res.body[5].id).toBe('B3');
+    });
+
+    it('404 quando o evento não existe', async () => {
+      const res= await request(app.getHttpServer()).get('/events/64b7f0f0f0f0f0f0f0f0f0f0/seats')
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('NOT_FOUND');
+    });
+  });
 });
 
