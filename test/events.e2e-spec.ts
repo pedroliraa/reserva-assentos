@@ -66,4 +66,33 @@ describe('POST /events (e2e)', () => {
       message: expect.any(String),
     });
   });
+
+
+  describe('GET /events/:id', () => {
+    it('devolve o evento criado, com ETag da versão', async () => {
+      const criado = await request(app.getHttpServer())
+        .post('/events')
+        .send({ name: 'Show', startsAt: '2027-01-01T20:00:00Z', rows: 2, seatsPerRow: 3 });
+
+      const res = await request(app.getHttpServer()).get(`/events/${criado.body.id}`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.etag).toBe('"1"');
+      expect(res.body.seats.total).toBe(6); // 2 x 3
+      expect(res.body.seats.available).toBe(6); // nada reservado ainda
+    });
+
+    it('404 quando o evento não existe', async () => {
+      const res = await request(app.getHttpServer()).get('/events/64b7f0f0f0f0f0f0f0f0f0f0');
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('NOT_FOUND');
+    });
+
+    it('id inválido não vira 500', async () => {
+      const res = await request(app.getHttpServer()).get('/events/abc');
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('NOT_FOUND');
+    });
+  });
 });
+
