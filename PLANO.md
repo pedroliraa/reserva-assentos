@@ -5,14 +5,14 @@ Fase atual: 0
 Próximo passo: terminar a Fase 0 e abrir o primeiro PR com CI verde.
 
 ## Fase 0 · Base, Git Flow, Claude Code e CI
-- [ ] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
-- [ ] Branch `develop` criada; `main` protegida
-- [ ] Claude Code instalado, login com a conta pessoal
-- [ ] `CLAUDE.md`, `.claude/settings.json`, `PLANO.md`, `DECISOES.md` no repositório
-- [ ] Projeto Nest (`--strict`) na raiz, com um teste que passa
-- [ ] `.env.example`
-- [ ] Dockerfile mínimo que gera a imagem
-- [ ] `.github/workflows/ci.yml` verde no primeiro PR para `develop`
+- [x] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
+- [x] Branch `develop` criada; `main` protegida
+- [x] Claude Code instalado, login com a conta pessoal
+- [x] `CLAUDE.md`, `.claude/settings.json`, `PLANO.md`, `DECISOES.md` no repositório
+- [x] Projeto Nest (`--strict`) na raiz, com um teste que passa
+- [x] `.env.example`
+- [x] Dockerfile mínimo que gera a imagem
+- [x] `.github/workflows/ci.yml` verde no primeiro PR para `develop`
 
 ## Fase 1 · API
 - [ ] POST /events
