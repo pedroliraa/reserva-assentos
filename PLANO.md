@@ -17,7 +17,7 @@ Próximo passo: terminar a Fase 0 e abrir o primeiro PR com CI verde.
 ## Fase 1 · API
 - [x] POST /events
 - [x] GET /events/:id
-- [ ] PATCH /events/:id (If-Match, 412, 428)
+- [x] PATCH /events/:id (If-Match, 412, 428)
 - [x] GET /events/:id/seats
 - [ ] POST /events/:id/reservations (tudo-ou-nada)
 - [ ] Idempotência (201, 409, 422)
