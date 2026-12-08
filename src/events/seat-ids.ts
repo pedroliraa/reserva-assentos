@@ -10,3 +10,11 @@ export function seatIds(rows: number, seatsPerRow: number): string[] {
   }
   return ids;
 }
+
+/**
+ * Ordem do contrato para ordenar ids de assentos: primeiro a fileira (letra),
+ * depois o número como número, para que A10 venha depois de A9 e não de A1.
+ */
+export function compareSeatIds(a: string, b: string): number {
+  return a[0].localeCompare(b[0]) || Number(a.slice(1)) - Number(b.slice(1));
+}

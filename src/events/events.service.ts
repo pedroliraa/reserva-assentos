@@ -4,8 +4,14 @@ import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
 import { EventDoc } from './event.model';
 import { EventSeatsDoc, SeatState } from './event-seats.model';
-import { CreateEvent, EventResponse, SeatCounters } from './events.schemas';
-import { seatIds } from './seat-ids';
+import {
+  CreateEvent,
+  EventResponse,
+  SeatCounters,
+  SeatResponse,
+  UpdateEvent,
+} from './events.schemas';
+import { compareSeatIds, seatIds } from './seat-ids';
 
 @Injectable()
 export class EventsService {
@@ -61,6 +67,78 @@ export class EventsService {
     if (!event || !seats) throw eventNotFound();
 
     return toEventResponse(event, seats.counters);
+  }
+
+  /**
+   * Edição com concorrência otimista. A garantia vem de um único
+   * findOneAndUpdate condicional na versão: entre edições simultâneas com a mesma versão,
+   * exatamente uma casa o filtro e as outras recebem 412.
+   */
+  async update(
+    id: string,
+    expectedVersion: number,
+    patch: UpdateEvent,
+  ): Promise<EventResponse> {
+    if (!Types.ObjectId.isValid(id)) throw eventNotFound();
+
+    const set: Partial<Pick<EventDoc, 'name' | 'startsAt'>> = {};
+    if (patch.name !== undefined) set.name = patch.name;
+    if (patch.startsAt !== undefined) set.startsAt = new Date(patch.startsAt);
+
+    // Uma operação só: o filtro na versão, a gravação e a leitura do
+    // resultado acontecem juntos no banco. A resposta é a desta edição, mesmo
+    // que outra edição grave logo depois.
+    const event = await this.events
+      .findOneAndUpdate(
+        { _id: id, version: expectedVersion },
+        { $set: set, $inc: { version: 1 } },
+        { returnDocument: 'after' },
+      )
+      .lean()
+      .exec();
+
+    if (!event) {
+      // A leitura aqui só escolhe o erro (404 ou 412): nada é gravado depois.
+      const current = await this.events
+        .findById(id, { version: 1 })
+        .lean()
+        .exec();
+      if (!current) throw eventNotFound();
+      throw new AppException(
+        HttpStatus.PRECONDITION_FAILED,
+        'VERSION_MISMATCH',
+        `Versão atual é ${current.version}`,
+      );
+    }
+
+    // Os contadores ficam em event_seats e mudam com as reservas, não com o
+    // PATCH: a resposta traz os atuais, como no GET.
+    const seats = await this.eventSeats
+      .findById(id, { counters: 1 })
+      .lean()
+      .exec();
+    if (!seats) throw eventNotFound();
+
+    return toEventResponse(event, seats.counters);
+  }
+
+  /**
+   * Todos os assentos do evento, ordenados por fileira e número (A1, A2, …,
+   * B1, …). Lê só o mapa de assentos; id inválido é 404, como no findById.
+   */
+  async findSeats(id: string): Promise<SeatResponse[]> {
+    if (!Types.ObjectId.isValid(id)) throw eventNotFound();
+
+    const doc = await this.eventSeats.findById(id, { seats: 1 }).lean().exec();
+    if (!doc) throw eventNotFound();
+
+    return Object.entries(doc.seats)
+      .map(([seatId, seat]) => ({
+        id: seatId,
+        status: seat.status,
+        reservationId: seat.reservationId,
+      }))
+      .sort((a, b) => compareSeatIds(a.id, b.id));
   }
 }
 
