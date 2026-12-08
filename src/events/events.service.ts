@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { AppException } from '../common/app.exception';
 import { EventDoc } from './event.model';
 import { EventSeatsDoc, SeatState } from './event-seats.model';
 import { CreateEvent, EventResponse, SeatCounters } from './events.schemas';
@@ -45,6 +46,30 @@ export class EventsService {
 
     return toEventResponse(event, counters);
   }
+
+  /**
+   * Evento com os contadores atuais. Id que não é um ObjectId válido é tratado
+   * como inexistente: o contrato só define 404 para esta rota.
+   */
+  async findById(id: string): Promise<EventResponse> {
+    if (!Types.ObjectId.isValid(id)) throw eventNotFound();
+
+    const [event, seats] = await Promise.all([
+      this.events.findById(id).lean().exec(),
+      this.eventSeats.findById(id, { counters: 1 }).lean().exec(),
+    ]);
+    if (!event || !seats) throw eventNotFound();
+
+    return toEventResponse(event, seats.counters);
+  }
+}
+
+function eventNotFound(): AppException {
+  return new AppException(
+    HttpStatus.NOT_FOUND,
+    'NOT_FOUND',
+    'Evento não encontrado.',
+  );
 }
 
 function toEventResponse(
