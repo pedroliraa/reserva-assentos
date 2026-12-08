@@ -115,5 +115,61 @@ describe('POST /events (e2e)', () => {
       expect(res.body.code).toBe('NOT_FOUND');
     });
   });
+
+  describe('PATCH /events/:id', () => {
+    const novoEvento = async () => {
+      const res = await request(app.getHttpServer())
+        .post('/events')
+        .send({ name: 'Show', startsAt: '2027-01-01T20:00:00Z', rows: 1, seatsPerRow: 3});
+      return res.body.id as string;
+    };
+
+    it('428 sem If-Match', async () => {
+      const id = await novoEvento();
+      const res = await request(app.getHttpServer()).patch(`/events/${id}`).send({ name: 'Novo' });
+      expect(res.status).toBe(428);
+      expect(res.body.code).toEqual('PRECONDITION_REQUIRED');
+    });
+
+    it('200 sobe a version e devolve novo ETag', async () => {
+      const id = await novoEvento();
+      const res = await request(app.getHttpServer()).patch(`/events/${id}`).set('If-Match', '"1"').send({ name: 'Novo'})
+      expect(res.status).toBe(200);
+      expect(res.body.version).toBe(2);
+      expect(res.headers.etag).toBe('"2"');
+      expect(res.body.name).toBe('Novo');
+    });
+
+    it('412 com versão desatualizada', async () => {
+      const id = await novoEvento();
+      await request(app.getHttpServer()).patch(`/events/${id}`).set('If-Match', '"1"').send({name: 'X'})
+      const res = await request(app.getHttpServer()).patch(`/events/${id}`).set('If-Match', '"1"').send({ name: 'B'});
+      expect(res.status).toBe(412);
+      expect(res.body.code).toEqual('VERSION_MISMATCH');
+    });
+
+    it('404 com evento inexistente', async () => {
+      const res = await request(app.getHttpServer()).patch('/events/64b7f0f0f0f0f0f0f0f0f0f0').set('If-Match', '"1"').send({ name: 'X'});
+      expect(res.status).toBe(404);
+    });
+
+    it('400 com corpo vazio', async () => {
+      const id = await novoEvento();
+      const res = await request(app.getHttpServer()).patch(`/events/${id}`).set('If-Match', '"1"').send({});
+      expect(res.status).toBe(400);
+    });
+
+    it('entre edições simultâneas, só uma vence', async () => {
+      const id = await novoEvento();
+      const respostas = await Promise.all(
+        Array.from({ length: 10}, (_, i) =>
+          request(app.getHttpServer()).patch(`/events/${id}`).set('If-Match', '"1"').send({ name: `N_${i}`}),
+      ),
+      );
+      const status = respostas.map((r) => r.status);
+      expect(status.filter((s) => s === 200)).toHaveLength(1);
+      expect(status.filter((s) => s === 412)).toHaveLength(9);
+    });
+  });
 });
 

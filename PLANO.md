@@ -15,14 +15,14 @@ Próximo passo: terminar a Fase 0 e abrir o primeiro PR com CI verde.
 - [x] `.github/workflows/ci.yml` verde no primeiro PR para `develop`
 
 ## Fase 1 · API
-- [ ] POST /events
-- [ ] GET /events/:id
+- [x] POST /events
+- [x] GET /events/:id
 - [ ] PATCH /events/:id (If-Match, 412, 428)
-- [ ] GET /events/:id/seats
+- [x] GET /events/:id/seats
 - [ ] POST /events/:id/reservations (tudo-ou-nada)
 - [ ] Idempotência (201, 409, 422)
 - [ ] GET /reservations/:id
-- [ ] GET /health/live e /health/ready
+- [x] GET /health/live e /health/ready
 - [ ] compose com api x3, Mongo e nginx rodando em :8080
 
 ## Fase 2 · Worker e fila
@@ -55,3 +55,6 @@ Próximo passo: terminar a Fase 0 e abrir o primeiro PR com CI verde.
 - [ ] README (como rodar, decisões e alternativas, limitações, como usei IA)
 - [ ] `release/1.0.0` mergeada na `main`, SHA anotado
 - [ ] E-mail com URL e SHA
+
+## Pendências
+- [ ] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
