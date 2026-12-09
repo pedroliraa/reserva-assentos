@@ -5,6 +5,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { EventsModule } from './events/events.module';
 import { HealthModule } from './health/health.module';
+import { ReservationsModule } from './reservations/reservations.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { HealthModule } from './health/health.module';
     }),
     EventsModule,
     HealthModule,
+    ReservationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
