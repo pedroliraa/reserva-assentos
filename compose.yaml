@@ -14,6 +14,19 @@ services:
       retries: 10
       start_period: 10s
 
+  # 5672: AMQP (API publica, worker consome). 15672: painel de gestão (guest/guest).
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
   # Sem container_name e sem ports: é o que permite --scale api=3.
   # As réplicas só são acessadas pelo nginx, pela rede interna do compose.
   api:
