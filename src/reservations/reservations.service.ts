@@ -1,11 +1,39 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { randomUUID } from 'node:crypto';
 import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { eventNotFound } from '../events/events.service';
+import {
+  KEY_LOCK_MS,
+  bodyHash,
+  keyInProgress,
+  keyReused,
+} from './idempotency-key';
+import {
+  IdempotencyKeysRepository,
+  type KeyLease,
+} from './idempotency-keys.repository';
 import { ReservationDoc } from './reservation.model';
 import { ReservationResponse } from './reservations.schemas';
+
+/**
+ * O insert da reserva falhou e foi comprovado que ela não existe (tombstone
+ * gravado, assentos liberados). Falha certa: a chave pode ser apagada.
+ * Responde 500 como qualquer erro inesperado.
+ */
+class ReservationAborted extends Error {
+  constructor(cause: unknown) {
+    super(
+      `Reserva não gravada: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+}
+
+type Acquired =
+  { replay: ReservationResponse } | { lease: KeyLease; takenOver: boolean };
 
 @Injectable()
 export class ReservationsService {
@@ -15,139 +43,264 @@ export class ReservationsService {
     @InjectModel(ReservationDoc.name)
     private readonly reservations: Model<ReservationDoc>,
     private readonly eventSeats: EventSeatsRepository,
+    private readonly keys: IdempotencyKeysRepository,
   ) {}
 
   /**
-   * Reserva tudo-ou-nada. O id da reserva é gerado antes, para os assentos
-   * já ficarem HELD com ele no mesmo updateOne condicional. Só depois a
-   * reserva PENDING é gravada.
+   * Reserva tudo-ou-nada e idempotente por (evento, Idempotency-Key).
+   * 1. A tentativa vira dona da chave (ou devolve o resultado de outra).
+   * 2. Reserva: hold condicional, insert, proteção com upsert.
+   * 3. Marca a chave DONE; em falha certa apaga a chave, em falha incerta a
+   *    deixa vencer para a próxima tentativa resolver.
    */
   async create(
     eventId: string,
+    key: string,
     seatIds: string[],
   ): Promise<ReservationResponse> {
     if (!Types.ObjectId.isValid(eventId)) throw eventNotFound();
 
-    const id = new Types.ObjectId();
-    const held = await this.eventSeats.hold(eventId, id.toHexString(), seatIds);
-    if (!held) throw await this.holdFailure(eventId, seatIds);
+    const acquired = await this.acquireKey(
+      new Types.ObjectId(eventId),
+      key,
+      bodyHash(seatIds),
+    );
+    if ('replay' in acquired) return acquired.replay;
+    const { lease, takenOver } = acquired;
 
-    let reservation: ReservationDoc;
     try {
-      reservation = await this.reservations.create({
-        _id: id,
-        eventId: new Types.ObjectId(eventId),
-        seatIds,
-        status: 'PENDING',
-      });
-    } catch (error) {
-      const existing = await this.settleFailedInsert(eventId, id, seatIds);
-      if (existing) return toReservationResponse(existing);
-      throw error;
-    }
+      if (takenOver) {
+        // A dona anterior não terminou: resolve a reserva dela antes de tudo.
+        const previous = await this.settle(
+          eventId,
+          lease.reservationId,
+          seatIds,
+        );
+        if (previous) {
+          await this.finish(lease);
+          return toReservationResponse(previous);
+        }
+        lease.reservationId = new Types.ObjectId();
+        if (!(await this.keys.setReservation(lease, lease.reservationId))) {
+          throw keyInProgress(); // outra tentativa assumiu a chave
+        }
+      }
 
-    return toReservationResponse(reservation);
-  }
-
-  /**
-   * O insert da reserva deu erro, mas um erro (ex. timeout de rede) não prova
-   * que o Mongo não gravou. Liberar os assentos de uma reserva que existe
-   * permitiria vender o mesmo assento duas vezes. Então, antes de liberar:
-   *
-   * Um upsert com $setOnInsert grava a reserva como CANCELLED só se ela não
-   * existir. O _id único decide de forma atômica:
-   * - upsertedCount 1: o insert original não aconteceu, e agora nunca vai
-   *   acontecer (um insert atrasado falha por _id duplicado). Libera os
-   *   assentos (camada 1) e devolve null: o chamador relança o erro (500).
-   * - upsertedCount 0: a reserva existe, o insert tinha gravado. Nada é
-   *   liberado; ela é devolvida e a requisição responde 201 normalmente.
-   * Se o próprio upsert falhar, nada é liberado: na dúvida, os assentos ficam
-   * HELD e a varredura da Fase 2 resolve (PLANO.md).
-   */
-  private async settleFailedInsert(
-    eventId: string,
-    id: Types.ObjectId,
-    seatIds: string[],
-  ): Promise<ReservationDoc | null> {
-    const reservationId = id.toHexString();
-    const now = new Date();
-    let upserted: boolean;
-    try {
-      const result = await this.reservations
-        .updateOne(
-          { _id: id },
-          {
-            $setOnInsert: {
-              eventId: new Types.ObjectId(eventId),
-              seatIds,
-              status: 'CANCELLED',
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          // timestamps: false porque o Mongoose acrescentaria
-          // $set: { updatedAt } e alteraria a reserva quando ela já existe.
-          { upsert: true, timestamps: false },
-        )
-        .exec();
-      upserted = result.upsertedCount === 1;
-    } catch (upsertError) {
-      this.logger.error(
-        `Reserva ${reservationId}: insert e upsert de cancelamento falharam; ` +
-          `assentos ${seatIds.join(',')} continuam HELD.`,
-        upsertError instanceof Error ? upsertError.stack : upsertError,
-      );
-      return null;
-    }
-
-    if (!upserted) {
-      this.logger.warn(
-        `Reserva ${reservationId}: o insert deu erro mas tinha gravado; ` +
-          'assentos mantidos.',
-      );
-      return this.reservations.findById(id).lean().exec();
-    }
-
-    await this.releaseHold(eventId, reservationId, seatIds);
-    return null;
-  }
-
-  /**
-   * Camada 1 da compensação: a reserva com certeza não existe (foi gravada
-   * como CANCELLED pelo upsert), então os assentos presos com o id dela voltam
-   * a AVAILABLE. Se a liberação falhar, a varredura da Fase 2 resolve.
-   */
-  private async releaseHold(
-    eventId: string,
-    reservationId: string,
-    seatIds: string[],
-  ): Promise<void> {
-    try {
-      const released = await this.eventSeats.release(
+      const reservation = await this.reserve(
         eventId,
-        reservationId,
+        lease.reservationId,
         seatIds,
       );
-      this.logger.warn(
-        `Reserva ${reservationId} cancelada (insert falhou); assentos ${seatIds.join(',')} ` +
-          (released ? 'liberados.' : 'já não estavam presos por ela.'),
-      );
-    } catch (releaseError) {
-      this.logger.error(
-        `Reserva ${reservationId} cancelada, mas assentos ${seatIds.join(',')} ` +
-          'continuam HELD: a liberação também falhou.',
-        releaseError instanceof Error ? releaseError.stack : releaseError,
-      );
+      await this.finish(lease);
+      return toReservationResponse(reservation);
+    } catch (error) {
+      if (isCertainFailure(error)) {
+        await this.keys.delete(lease).catch((deleteError: unknown) => {
+          this.logger.error(
+            `Chave de idempotência ${lease.id.toHexString()} não apagada; vence em ${KEY_LOCK_MS / 1000}s.`,
+            deleteError instanceof Error ? deleteError.stack : deleteError,
+          );
+        });
+      }
+      throw error;
     }
   }
 
   async findById(id: string): Promise<ReservationResponse> {
     if (!Types.ObjectId.isValid(id)) throw reservationNotFound();
 
-    const reservation = await this.reservations.findById(id).lean().exec();
+    const reservation = await this.findReal(new Types.ObjectId(id));
     if (!reservation) throw reservationNotFound();
 
     return toReservationResponse(reservation);
+  }
+
+  /**
+   * Passo 1. O índice único em (eventId, key) escolhe a dona. Quem perde lê o
+   * registro só para escolher a resposta; a única escrita depois da leitura
+   * (assumir chave vencida) é um updateOne condicional.
+   */
+  private async acquireKey(
+    eventId: Types.ObjectId,
+    key: string,
+    hash: string,
+  ): Promise<Acquired> {
+    // Repete só se a chave sumir entre o insert recusado e a leitura (a dona
+    // anterior a apagou após uma falha certa).
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const owner = randomUUID();
+      const now = new Date();
+      const lockedUntil = new Date(now.getTime() + KEY_LOCK_MS);
+      const reservationId = new Types.ObjectId();
+
+      const id = await this.keys.insert({
+        eventId,
+        key,
+        bodyHash: hash,
+        reservationId,
+        owner,
+        lockedUntil,
+      });
+      if (id) return { lease: { id, owner, reservationId }, takenOver: false };
+
+      const existing = await this.keys.find(eventId, key);
+      if (!existing) continue;
+      if (existing.bodyHash !== hash) throw keyReused();
+      if (existing.status === 'DONE') {
+        return { replay: await this.replay(existing.reservationId) };
+      }
+      if (existing.lockedUntil && existing.lockedUntil > now) {
+        throw keyInProgress();
+      }
+
+      const took = await this.keys.takeOver(
+        existing._id,
+        existing.owner,
+        owner,
+        now,
+        lockedUntil,
+      );
+      if (!took) throw keyInProgress(); // outra tentativa assumiu antes
+      this.logger.warn(
+        `Chave de idempotência ${existing._id.toHexString()} vencida assumida.`,
+      );
+      return {
+        lease: {
+          id: existing._id,
+          owner,
+          reservationId: existing.reservationId,
+        },
+        takenOver: true,
+      };
+    }
+    throw keyInProgress();
+  }
+
+  /** Reserva já concluída com esta chave: a mesma reserva, status atual. */
+  private async replay(
+    reservationId: Types.ObjectId,
+  ): Promise<ReservationResponse> {
+    const reservation = await this.findReal(reservationId);
+    if (!reservation) {
+      throw new Error(
+        `Chave DONE aponta para a reserva ${reservationId.toHexString()}, que não existe.`,
+      );
+    }
+    return toReservationResponse(reservation);
+  }
+
+  /** Marca a chave DONE. Se a tentativa perdeu a chave, a nova dona resolve
+   * o mesmo reservationId e chega a esta mesma reserva. */
+  private async finish(lease: KeyLease): Promise<void> {
+    if (!(await this.keys.markDone(lease))) {
+      this.logger.warn(
+        `Chave ${lease.id.toHexString()} assumida por outra tentativa antes do DONE; ` +
+          `ela vai resolver a reserva ${lease.reservationId.toHexString()}.`,
+      );
+    }
+  }
+
+  /**
+   * Passo 2. O id da reserva já existe (veio da chave), então os assentos
+   * ficam HELD com ele no mesmo updateOne condicional. Só depois a reserva
+   * PENDING é gravada.
+   */
+  private async reserve(
+    eventId: string,
+    id: Types.ObjectId,
+    seatIds: string[],
+  ): Promise<ReservationDoc> {
+    const held = await this.eventSeats.hold(eventId, id.toHexString(), seatIds);
+    if (!held) throw await this.holdFailure(eventId, seatIds);
+
+    try {
+      return await this.reservations.create({
+        _id: id,
+        eventId: new Types.ObjectId(eventId),
+        seatIds,
+        status: 'PENDING',
+      });
+    } catch (error) {
+      let existing: ReservationDoc | null;
+      try {
+        existing = await this.settle(eventId, id, seatIds);
+      } catch (settleError) {
+        this.logger.error(
+          `Reserva ${id.toHexString()}: insert falhou e não foi possível resolver; ` +
+            `assentos ${seatIds.join(',')} continuam HELD.`,
+          settleError instanceof Error ? settleError.stack : settleError,
+        );
+        throw error; // falha incerta: a chave fica e vence
+      }
+      if (existing) {
+        this.logger.warn(
+          `Reserva ${id.toHexString()}: o insert deu erro mas tinha gravado; assentos mantidos.`,
+        );
+        return existing;
+      }
+      throw new ReservationAborted(error);
+    }
+  }
+
+  /**
+   * Decide o destino de uma reserva cujo insert pode ou não ter acontecido,
+   * sem ler-decidir-gravar: um upsert com $setOnInsert grava um tombstone
+   * (CANCELLED, aborted) só se ela não existir, e o _id único decide.
+   * - Tombstone gravado, ou já existente: a reserva nunca aconteceu (e um
+   *   insert atrasado falha por _id duplicado). Libera os assentos presos por
+   *   ela e devolve null.
+   * - Reserva real existente: devolve-a; nada é liberado.
+   * Erros do banco (upsert ou release) propagam: o resultado fica incerto.
+   */
+  private async settle(
+    eventId: string,
+    id: Types.ObjectId,
+    seatIds: string[],
+  ): Promise<ReservationDoc | null> {
+    const now = new Date();
+    const { upsertedCount } = await this.reservations
+      .updateOne(
+        { _id: id },
+        {
+          $setOnInsert: {
+            eventId: new Types.ObjectId(eventId),
+            seatIds,
+            status: 'CANCELLED',
+            aborted: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        // timestamps: false porque o Mongoose acrescentaria
+        // $set: { updatedAt } e alteraria a reserva quando ela já existe.
+        { upsert: true, timestamps: false },
+      )
+      .exec();
+
+    if (upsertedCount === 0) {
+      const existing = await this.reservations.findById(id).lean().exec();
+      if (existing && !existing.aborted) return existing;
+    }
+
+    // Condicional ao reservationId: repetir não muda nada.
+    const released = await this.eventSeats.release(
+      eventId,
+      id.toHexString(),
+      seatIds,
+    );
+    this.logger.warn(
+      `Reserva ${id.toHexString()} não aconteceu; assentos ${seatIds.join(',')} ` +
+        (released ? 'liberados.' : 'já não estavam presos por ela.'),
+    );
+    return null;
+  }
+
+  /** Reserva visível ao cliente: tombstones não contam. */
+  private findReal(id: Types.ObjectId) {
+    return this.reservations
+      .findOne({ _id: id, aborted: { $ne: true } })
+      .lean()
+      .exec();
   }
 
   /**
@@ -168,6 +321,18 @@ export class ReservationsService {
       taken ? `Assento ${taken} indisponível` : 'Assentos indisponíveis',
     );
   }
+}
+
+/**
+ * Falhas em que se sabe que nenhuma reserva ficou para trás: a chave pode ser
+ * apagada para o cliente tentar de novo. Qualquer outro erro é incerto.
+ */
+function isCertainFailure(error: unknown): boolean {
+  if (error instanceof ReservationAborted) return true;
+  return (
+    error instanceof AppException &&
+    (error.code === 'SEAT_UNAVAILABLE' || error.code === 'NOT_FOUND')
+  );
 }
 
 function reservationNotFound(): AppException {

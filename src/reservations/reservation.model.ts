@@ -23,6 +23,14 @@ export class ReservationDoc {
   })
   status: ReservationStatus;
 
+  /**
+   * Interno, fora do contrato. true num tombstone: a reserva gravada como
+   * CANCELLED porque o insert original falhou, e que nunca aconteceu. Separa
+   * esse caso de uma reserva CANCELLED pelo worker. GET responde 404 para ele.
+   */
+  @Prop()
+  aborted?: boolean;
+
   createdAt: Date;
   updatedAt: Date;
 }

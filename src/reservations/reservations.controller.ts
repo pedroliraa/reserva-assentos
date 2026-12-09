@@ -19,8 +19,8 @@ export class ReservationsController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Body({ schema: createReservationSchema }) body: CreateReservation,
   ): Promise<ReservationResponse> {
-    requireIdempotencyKey(idempotencyKey);
-    return this.reservations.create(eventId, body.seatIds);
+    const key = requireIdempotencyKey(idempotencyKey);
+    return this.reservations.create(eventId, key, body.seatIds);
   }
 
   /** 200 com a reserva e o status atual; 404 se não existir. */
