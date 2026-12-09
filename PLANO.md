@@ -30,6 +30,14 @@ Próximo passo: terminar a Fase 0 e abrir o primeiro PR com CI verde.
 - [ ] Worker com PAYMENT_MIN_LATENCY_MS, PAYMENT_MAX_LATENCY_MS e PAYMENT_DECLINE_RATE
 - [ ] Transições condicionais; ack depois de gravar
 - [ ] scripts/chaos.sh sem reserva presa em PENDING
+- [ ] Varredura de assentos órfãos (camada 2 da compensação): assentos HELD cujo
+  `reservationId` não existe em `reservations`, ou existe como CANCELLED, há
+  mais de N segundos voltam a AVAILABLE com `EventSeatsRepository.release`.
+  Cobre o que a camada 1 (upsert CANCELLED + release no catch do insert, já
+  feita) não cobre: réplica que cai entre o hold e o insert, upsert ou release
+  que também falha. Para "não existe", gravar antes um CANCELLED com upsert
+  `$setOnInsert`, como na camada 1, para um insert atrasado não reaparecer.
+  Condicional, então roda em qualquer worker sem coordenação.
 
 ## Fase 3 · Infra completa
 - [ ] Serviços chamados exatamente `api` e `worker`

@@ -142,7 +142,7 @@ export class EventsService {
   }
 }
 
-function eventNotFound(): AppException {
+export function eventNotFound(): AppException {
   return new AppException(
     HttpStatus.NOT_FOUND,
     'NOT_FOUND',
