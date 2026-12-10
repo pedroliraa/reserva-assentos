@@ -122,6 +122,16 @@ O Mongo precisa de `--wiredTigerCacheSizeGB`: sem ele o WiredTiger dimensiona o 
 
 **Custo que aceito.** O worker carrega o `EventsModule` inteiro, inclusive o controller, que não é usado sem servidor HTTP. As dependências da API vão para a imagem do worker. A alternativa A separaria isso, mas traz mais configuração (`nest-cli` com projetos e caminhos) sem ganho para o teste.
 
+## 10. Contrato: assento inexistente é 400, `npm test` roda tudo e CI sobe a stack
+
+**Contexto.** O enunciado manda `400` para assento inexistente no evento (ex. `Z9`, ou `A4` em um evento de 3 por fileira) e `409 SEAT_UNAVAILABLE` para assento que existe e está ocupado. A primeira versão devolvia `409` nos dois casos. O `openapi.yaml` não separa os dois, então o enunciado decide. O enunciado também diz que `npm test` roda a suíte inteira.
+
+**Escolha.** No hold que não casou, a leitura que monta o erro já tem o estado de cada assento: se algum não existe, `400 VALIDATION_ERROR`; senão `409`. Continua sendo falha certa (a chave de idempotência é apagada, nada fica reservado). `npm test` passou a rodar unitários e e2e (`test:unit` fica para o ciclo rápido). O CI ganhou um job que sobe o compose com o comando oficial e roda os três cenários do k6 e o `chaos.sh`, que é o que a avaliação faz.
+
+**Como conferi.** `test/contract.e2e-spec.ts` testa cada rota contra o `openapi.yaml`: limites e tipos de `EventCreate`, `EventPatch` e `ReservationCreate`, campos extras, formato exato dos corpos (`Event`, `Seat`, `Reservation`), `ETag`, `If-Match`, `Idempotency-Key` com 64 e 65 caracteres, formato `{ code, message }` em todo erro.
+
+**Custo que aceito.** `npm test` agora exige MongoDB e RabbitMQ; rodar só o rápido é `npm run test:unit`. O job de stack no CI é lento (build da imagem e `up --wait`).
+
 ## Limitações conhecidas
 
 Pontos que aceito na versão atual, primeiro os da idempotência de `POST /events/:eventId/reservations`, depois os do worker. Nenhum deles quebra as regras de negócio: são casos em que a resposta demora ou difere do ideal, não em que um assento é vendido duas vezes ou uma chave cria duas reservas.

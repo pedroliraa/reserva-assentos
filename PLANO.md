@@ -1,8 +1,8 @@
 # Plano
 
 Prazo: segunda 14/12 às 15h. Meta: sexta 11/12 à noite, funcionando a partir de um clone limpo.
-Fase atual: 4
-Próximo passo: validar a Fase 4 com a stack no ar (Docker) e seguir para a Fase 5.
+Fase atual: 7
+Próximo passo: Pedro roda o teste do zero na máquina dele, ajusta o texto de IA no README, faz a release e envia o e-mail.
 
 ## Fase 0 · Base, Git Flow, Claude Code e CI
 - [x] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
@@ -54,26 +54,39 @@ Próximo passo: validar a Fase 4 com a stack no ar (Docker) e seguir para a Fase
 - [x] Métricas por rota e de negócio (criadas, confirmadas, canceladas, expiradas, conflitos por código, tempo até a decisão, fila)
 - [x] Logs JSON com trace_id (stdout + Loki)
 - [x] Dashboard e fonte de dados provisionados por arquivo
-- [ ] Validar com a stack no ar (`docker compose up`), gerar carga com k6 e conferir Tempo, Prometheus e Loki no Grafana: ainda NÃO feito (o ambiente em que a fase foi escrita não tinha Docker)
+- [x] Validado com a stack no ar, carga do k6 e conferência de Tempo, Prometheus e Loki (Fase 6)
 
 ## Fase 5 · Testes e CI
-- [ ] Unitários, integração com MongoDB real e concorrência
-- [ ] CI verde no commit entregue
+- [x] Unitários, integração com MongoDB real e concorrência (`npm test` = unit + e2e: 83 testes)
+- [x] Conferência rota a rota contra o `openapi.yaml` (`test/contract.e2e-spec.ts`); achou e corrigiu 1 lacuna (assento inexistente: 400, decisão 10)
+- [x] CI: lint, build, `npm test` (com Mongo e RabbitMQ), build da imagem e um job que sobe a stack completa e roda k6 e `chaos.sh`
+- [ ] CI verde no commit entregue (conferir na aba Actions depois do push)
 
 ## Fase 6 · Validação
-- [ ] k6: double-booking, lost-update, idempotency
-- [ ] chaos.sh
-- [ ] Teste do zero (clone limpo, comando exato)
+- [x] k6: double-booking, lost-update, idempotency, load (resultados no README, seção Validação)
+- [x] chaos.sh e chaos-full.sh
+- [x] Fase 4 validada com a stack no ar: Prometheus, Loki, Tempo e dashboard conferidos
+- [ ] Teste do zero na máquina do Pedro (clone limpo, comando exato, Docker Desktop e Git Bash)
 
 ## Fase 7 · Entrega
-- [ ] README (como rodar, decisões e alternativas, limitações, como usei IA)
+- [x] README (como rodar, decisões e alternativas, limitações, como usei IA)
+- [ ] Pedro ajusta o parágrafo "Como usei IA" ao que é verdade para ele
 - [ ] `release/1.0.0` mergeada na `main`, SHA anotado
 - [ ] E-mail com URL e SHA
+
+### Checklist final de entrega
+- [ ] `git clone` limpo + `docker compose up -d --build --scale api=3 --scale worker=2` sobe sem passo manual
+- [ ] `curl localhost:8080/health/ready` → 200; Grafana em :3000 abre com o dashboard
+- [ ] k6 (3 cenários) e `chaos.sh` passam; nenhuma reserva em PENDING depois
+- [ ] `npm test` verde; CI verde no SHA entregue
+- [ ] Repositório público (ou acesso dado à conta do enunciado); sem `.env` ou segredo no histórico
+- [ ] README e DECISOES.md coerentes com o código; PLANO.md sem item aberto
+- [ ] E-mail com a URL e o **SHA** do commit
 
 ## Pendências
 - [x] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
 - [x] /health/ready: 503 e só 200 depois dos índices (`model.init()`)
 - [x] Publicar na fila também no reenvio idempotente e no settle (sem outbox: a varredura republica PENDING antigas): uma réplica que cai entre gravar a reserva e publicar deixaria a reserva PENDING para sempre
 - [x] Unitários de `parseIfMatch` e `bodyHash` (e e2e do worker e do 503 por índice ausente)
-- [ ] README: no Git Bash (Windows), rodar o `scripts/chaos.sh` com `MSYS_NO_PATHCONV=1`; sem isso o Git Bash converte o caminho `/scripts/chaos.js` do contêiner do k6 e o k6 não acha o script (já está em `test/README.md`; falta o README principal)
+- [x] README: nota do Git Bash (`MSYS_NO_PATHCONV=1`)
 - [x] e2e intermitente: às vezes o `beforeAll` de `reservations.e2e-spec.ts` passava dos 5 s padrão do Jest (visto 2 vezes, ambas logo após mudar arquivos). Resolvido com `"testTimeout": 20000` em `test/jest-e2e.json`
