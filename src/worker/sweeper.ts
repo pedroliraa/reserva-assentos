@@ -16,6 +16,7 @@ import { ReservationsPublisher } from '../messaging/reservations.publisher';
 import { insertTombstoneIfMissing } from '../reservations/reservation-tombstone';
 import { ReservationDoc } from '../reservations/reservation.model';
 import { readNumber } from './read-number';
+import { reservationsExpired } from '../telemetry/metrics';
 
 /** Republicações confirmadas por reserva antes de ela expirar. */
 export const MAX_REPUBLISH = 5;
@@ -178,6 +179,7 @@ export class Sweeper implements OnApplicationBootstrap, OnModuleDestroy {
         r._id.toHexString(),
         r.seatIds,
       );
+      reservationsExpired.add(1);
       this.logger.warn(
         `Reserva ${r._id.toHexString()} expirada após ${MAX_REPUBLISH} republicações; assentos liberados.`,
       );

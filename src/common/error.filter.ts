@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { errorsTotal } from '../telemetry/metrics';
 import { AppException } from './app.exception';
 
 /** Code de cada status quando a exceção não traz um code do contrato. */
@@ -27,6 +28,10 @@ export class ErrorFilter implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<Response>();
 
     if (exception instanceof AppException) {
+      errorsTotal.add(1, {
+        code: exception.code,
+        'http.response.status_code': exception.getStatus(),
+      });
       res.status(exception.getStatus()).json({
         code: exception.code,
         message: exception.message,
@@ -36,13 +41,19 @@ export class ErrorFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      const code = CODE_BY_STATUS[status] ?? HttpStatus[status] ?? 'ERROR';
+      errorsTotal.add(1, { code, 'http.response.status_code': status });
       res.status(status).json({
-        code: CODE_BY_STATUS[status] ?? HttpStatus[status] ?? 'ERROR',
+        code,
         message: messageOf(exception),
       });
       return;
     }
 
+    errorsTotal.add(1, {
+      code: 'INTERNAL_ERROR',
+      'http.response.status_code': HttpStatus.INTERNAL_SERVER_ERROR,
+    });
     this.logger.error(exception);
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       code: 'INTERNAL_ERROR',

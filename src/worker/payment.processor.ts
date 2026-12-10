@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { ReservationDoc } from '../reservations/reservation.model';
+import { decisionDuration, reservationsDecided } from '../telemetry/metrics';
 import { PaymentSimulator } from './payment-simulator';
 
 /**
@@ -41,6 +42,14 @@ export class PaymentProcessor {
         .exec();
       if (matchedCount === 1) {
         reservation.status = status; // objeto lean local, só para settleSeats
+        // Só quem ganhou a transição conta: reentrega não conta duas vezes.
+        reservationsDecided.add(1, { status });
+        const createdAt = (reservation as { createdAt?: Date }).createdAt;
+        if (createdAt) {
+          decisionDuration.record((Date.now() - createdAt.getTime()) / 1000, {
+            status,
+          });
+        }
         this.logger.log(`Reserva ${id}: ${status}.`);
       } else {
         reservation = await this.find(reservationId);
