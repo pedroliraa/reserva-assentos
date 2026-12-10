@@ -1,8 +1,8 @@
 # Plano
 
 Prazo: segunda 14/12 às 15h. Meta: sexta 11/12 à noite, funcionando a partir de um clone limpo.
-Fase atual: 3
-Próximo passo: Fase 3 (infra completa).
+Fase atual: 4
+Próximo passo: Fase 4 (instrumentação OpenTelemetry e dashboard).
 
 ## Fase 0 · Base, Git Flow, Claude Code e CI
 - [x] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
@@ -43,9 +43,11 @@ Próximo passo: Fase 3 (infra completa).
   (CANCELLED + release). DECISOES.md, decisão 6.
 
 ## Fase 3 · Infra completa
-- [ ] Serviços chamados exatamente `api` e `worker`
-- [ ] Comando oficial sobe tudo do zero; Grafana em :3000
-- [ ] Cabe em 2 vCPUs e 7 GB
+- [x] Serviços chamados exatamente `api` e `worker`
+- [x] Comando oficial sobe tudo do zero; Grafana em :3000 (serviço `lgtm`, DECISOES.md decisão 3; acesso anônimo, sem login)
+- [x] Cabe em 2 vCPUs e 7 GB (limits/reservations por serviço, DECISOES.md decisão 8)
+- [x] Healthchecks: mongo, rabbitmq, api, nginx, lgtm (worker não tem HTTP)
+- Fica para a Fase 4: instrumentar API e worker com OpenTelemetry (o compose já passa `OTEL_EXPORTER_OTLP_ENDPOINT`) e trocar o dashboard-esqueleto de `observabilidade/dashboards/` pelos painéis reais.
 
 ## Fase 4 · Observabilidade
 - [ ] Traces HTTP

@@ -22,9 +22,30 @@ Formato de cada decisão: contexto, opções, escolha, custo que aceito.
 
 **Custo que aceito.** Todas as reservas do mesmo evento disputam um único documento. Com no máximo 2.600 assentos (26 x 100) o tamanho fica muito abaixo do limite de 16 MB, e a contenção é aceitável para a escala do teste. Plano B: opção A, que exige o Mongo em replica set.
 
-## 3. Observabilidade: a decidir
+## 3. Observabilidade: `grafana/otel-lgtm` tudo-em-um
 
-Opções: imagem tudo-em-um do Grafana (`grafana/otel-lgtm`) ou Prometheus, Loki, Tempo e collector separados.
+**Escolha.** Um serviço `lgtm` no compose, com a imagem `grafana/otel-lgtm`: Grafana, Prometheus (métricas), Tempo (traces), Loki (logs) e OpenTelemetry Collector no mesmo contêiner. A API e o worker enviam OTLP/HTTP para `http://lgtm:4318` (variável `OTEL_EXPORTER_OTLP_ENDPOINT`, já no compose; a instrumentação é a Fase 4). O Grafana sai em `:3000`, com acesso anônimo como Admin, então não há login.
+
+**Provisionamento por arquivo.** As fontes de dados Prometheus, Tempo e Loki já vêm provisionadas pela imagem, com os links trace↔log e exemplars. Nós só montamos `observabilidade/dashboards.yaml` (provedor) e `observabilidade/dashboards/*.json` (dashboard versionado). O enunciado exige isso sem cliques.
+
+**Por que não componentes separados.** Prometheus + Loki + Tempo + collector + Grafana seriam 5 contêineres, 5 configs e ~1 GB a mais de overhead num orçamento de 2 vCPUs e 7 GB. O tudo-em-um mede ~1 GB em repouso e ~1,5 GB sob carga, num contêiner só, e o enunciado aceita explicitamente.
+
+**Custo que aceito.** A imagem não é de produção (um processo só, sem alta disponibilidade, retenção local em volume `lgtm-data`). Em produção eu separaria os componentes e usaria armazenamento de objetos. A tag é `latest` por simplicidade; fixar a versão seria mais reprodutível.
+
+## 8. Orçamento de recursos: 2 vCPUs e 7 GB
+
+Cada serviço tem `limits` (teto) e `reservations` (garantido) em `deploy.resources`, que o Compose v2 aplica fora do Swarm. Soma dos limites de memória: ~4,4 GB (folga de ~2,6 GB para o SO e o Docker). Soma das reservas de CPU: 1,8 vCPU. Os limites de CPU somam mais que 2 de propósito: são tetos, e nem todos os serviços picam juntos.
+
+| Serviço | CPU limit / reserva | Memória limit / reserva | Medido (docker stats) |
+|---|---|---|---|
+| mongo (cache WiredTiger 0,5 GB) | 1,0 / 0,3 | 1 GB / 512 MB | ~380 MB sob carga |
+| rabbitmq | 0,5 / 0,2 | 512 MB / 256 MB | ~205 MB |
+| api (x3) | 0,4 / 0,2 | 256 MB / 128 MB (heap 192 MB) | ~65 MB cada |
+| worker (x2) | 0,2 / 0,1 | 192 MB / 96 MB (heap 160 MB) | ~47 MB cada |
+| nginx | 0,2 / 0,1 | 64 MB / 32 MB | ~7 MB |
+| lgtm | 1,0 / 0,4 | 1,5 GB / 768 MB | ~980 MB |
+
+O Mongo precisa de `--wiredTigerCacheSizeGB`: sem ele o WiredTiger dimensiona o cache pela RAM do host, ignorando o limite do contêiner. Os valores foram medidos com os cenários do k6 e o `chaos.sh` rodando; os de pico de CPU ficaram bem abaixo dos tetos. Se o Mongo virar gargalo em carga maior, é o primeiro candidato a ganhar CPU, tirando de `lgtm`.
 
 ## 4. Testes: Jest em ESM, build em CJS
 
