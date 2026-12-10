@@ -14,6 +14,7 @@ import {
   type ReservationCreatedMessage,
 } from '../messaging/messaging.constants';
 import { ReservationsPublisher } from '../messaging/reservations.publisher';
+import { withConsumeSpan } from '../telemetry/amqp-tracing';
 import { PaymentProcessor } from './payment.processor';
 
 /** Mensagens sem ack por réplica do worker ao mesmo tempo. */
@@ -100,12 +101,26 @@ export class ReservationsConsumer
       return;
     }
 
-    try {
-      await this.processor.process(new Types.ObjectId(message.reservationId));
-      settle(() => channel.ack(msg));
-    } catch (error) {
-      await this.retryOrDeadLetter(channel, msg, message, error);
-    }
+    // O span cobre o processamento, o ack e a republicação; o trace continua
+    // o da requisição que publicou a mensagem.
+    await withConsumeSpan(
+      RESERVATIONS_CREATED_QUEUE,
+      msg.properties.headers,
+      {
+        'reservation.id': message.reservationId,
+        'messaging.message.delivery_attempt': attemptOf(msg),
+      },
+      async () => {
+        try {
+          await this.processor.process(
+            new Types.ObjectId(message.reservationId),
+          );
+          settle(() => channel.ack(msg));
+        } catch (error) {
+          await this.retryOrDeadLetter(channel, msg, message, error);
+        }
+      },
+    );
   }
 
   /**
