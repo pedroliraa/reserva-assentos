@@ -66,6 +66,38 @@ export class EventSeatsRepository {
   }
 
   /**
+   * Pagamento aprovado: HELD vira SOLD, mantendo o reservationId, e os
+   * contadores mudam de uma vez. O filtro exige cada assento HELD por esta
+   * reserva, então repetir a chamada não muda nada. true se vendeu.
+   */
+  async sell(
+    eventId: string,
+    reservationId: string,
+    seatIds: string[],
+  ): Promise<boolean> {
+    const filter: Record<string, unknown> = {
+      _id: new Types.ObjectId(eventId),
+    };
+    const set: Record<string, SeatState> = {};
+    for (const seatId of seatIds) {
+      filter[`seats.${seatId}.status`] = 'HELD';
+      filter[`seats.${seatId}.reservationId`] = reservationId;
+      set[`seats.${seatId}`] = { status: 'SOLD', reservationId };
+    }
+
+    const { matchedCount } = await this.eventSeats
+      .updateOne(filter, {
+        $set: set,
+        $inc: {
+          'counters.held': -seatIds.length,
+          'counters.sold': seatIds.length,
+        },
+      })
+      .exec();
+    return matchedCount === 1;
+  }
+
+  /**
    * Desfaz um hold: volta os assentos para AVAILABLE e os contadores, de uma
    * vez. O filtro exige cada assento HELD por esta reserva, então nunca libera
    * assento de outra reserva e repetir a chamada não muda nada. true se liberou.

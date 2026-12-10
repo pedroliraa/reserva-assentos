@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'node:crypto';
 import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
+import { describeError } from '../common/describe-error';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { eventNotFound } from '../events/events.service';
 import { ReservationsPublisher } from '../messaging/reservations.publisher';
@@ -77,7 +78,7 @@ export class ReservationsService {
       });
     } catch (error) {
       this.logger.error(
-        `Reserva ${reservation.id} gravada mas não publicada; a varredura repõe: ${describe(error)}`,
+        `Reserva ${reservation.id} gravada mas não publicada; a varredura repõe: ${describeError(error)}`,
       );
     }
   }
@@ -369,23 +370,6 @@ function isCertainFailure(error: unknown): boolean {
     error instanceof AppException &&
     (error.code === 'SEAT_UNAVAILABLE' || error.code === 'NOT_FOUND')
   );
-}
-
-/** Mensagem legível; AggregateError (ex.: ECONNREFUSED em IPv4 e IPv6) vem
- * com message vazia, então junta as mensagens internas. */
-function describe(error: unknown): string {
-  // Checa a forma, não a classe: erros de outro realm (vm do Jest) falham no
-  // instanceof.
-  if (typeof error !== 'object' || error === null) return String(error);
-  const { message, name, errors } = error as {
-    message?: string;
-    name?: string;
-    errors?: unknown;
-  };
-  if (Array.isArray(errors) && errors.length > 0) {
-    return errors.map(describe).join('; ');
-  }
-  return message || name || 'erro sem mensagem';
 }
 
 function reservationNotFound(): AppException {

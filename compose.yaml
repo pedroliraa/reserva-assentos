@@ -1,5 +1,5 @@
 # Sobe Mongo, API e o balanceador:
-#   docker compose up --build --scale api=3
+#   docker compose up -d --build --scale api=3 --scale worker=2
 # A API fica em http://localhost:8080 (nginx distribui entre as réplicas).
 
 services:
@@ -51,6 +51,26 @@ services:
       timeout: 3s
       retries: 5
       start_period: 15s
+    restart: unless-stopped
+
+  # Mesma imagem da API, outra entrada: sem HTTP, sem porta, sem healthcheck
+  # HTTP. As réplicas competem pela fila; o ack só vem depois de gravar.
+  worker:
+    build: .
+    command: ["node", "dist/worker/main.js"]
+    environment:
+      MONGO_URI: mongodb://mongo:27017/reserva
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      PAYMENT_MIN_LATENCY_MS: ${PAYMENT_MIN_LATENCY_MS:-200}
+      PAYMENT_MAX_LATENCY_MS: ${PAYMENT_MAX_LATENCY_MS:-1500}
+      PAYMENT_DECLINE_RATE: ${PAYMENT_DECLINE_RATE:-0.2}
+    deploy:
+      replicas: 2
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: unless-stopped
 
   nginx:
