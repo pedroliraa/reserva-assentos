@@ -2,7 +2,8 @@
 
 | Comando | O que roda | Precisa de |
 |---|---|---|
-| `npm test` | Unitários (`src/**/*.spec.ts`), sem banco nem fila | nada |
+| `npm test` | A suíte inteira: unitários e depois e2e | MongoDB e RabbitMQ |
+| `npm run test:unit` | Só os unitários (`src/**/*.spec.ts`), sem banco nem fila | nada |
 | `npm run test:e2e` | e2e (`test/*.e2e-spec.ts`): API e worker de verdade, com Supertest | MongoDB e RabbitMQ |
 | `scripts/chaos-full.sh` | Caos com o compose no ar: derruba worker e API sob carga | compose completo |
 | `scripts/chaos.sh` | Caos do desafio (k6 em contêiner): derruba um worker | compose completo |
@@ -10,6 +11,7 @@
 ## e2e: MongoDB e RabbitMQ
 
 - **MongoDB**: `MONGO_TEST_URL` (padrão `mongodb://localhost:27017`). Cada arquivo usa um banco próprio, `test-<nome>-<pid>`, apagado no fim (`test/test-db.ts`).
+- **Atenção**: com o compose no ar, os workers dele consomem a mesma fila e roubam as mensagens do e2e do worker. Rode `docker compose stop worker` antes do `npm test` local.
 - **RabbitMQ**: `RABBITMQ_URL` (padrão `amqp://guest:guest@localhost:5672`). O jeito mais simples é subir só ele pelo compose:
 
   ```bash
