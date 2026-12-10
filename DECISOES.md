@@ -132,6 +132,20 @@ O Mongo precisa de `--wiredTigerCacheSizeGB`: sem ele o WiredTiger dimensiona o 
 
 **Custo que aceito.** `npm test` agora exige MongoDB e RabbitMQ; rodar só o rápido é `npm run test:unit`. O job de stack no CI é lento (build da imagem e `up --wait`).
 
+## 11. Desligamento gracioso: SIGTERM no worker e na API
+
+**Contexto.** `docker compose stop`, um deploy ou o escalonamento enviam SIGTERM. Sem tratamento, uma mensagem em processamento perde o ack (a conexão cai) e a API derruba requisições em andamento.
+
+**Escolha.**
+- **Worker**: `ReservationsConsumer.onModuleDestroy` cancela o consumidor (para de receber mensagens novas), espera as mensagens em processamento terminarem e darem ack (prazo de 20 s) e só então a conexão AMQP fecha. `AmqpConnection` passou a fechar em `onApplicationShutdown`, que o Nest executa depois de todos os `onModuleDestroy`; fechar no mesmo hook seria uma corrida.
+- **API**: `enableShutdownHooks()`; o Nest para de aceitar conexões, espera as requisições em andamento e só então fecha Mongo e RabbitMQ.
+- **Compose**: `stop_grace_period` de 30 s no worker (maior que o prazo de 20 s) e 15 s na API, senão o Docker manda SIGKILL antes de o hook terminar.
+- Se o prazo estourar, o que faltou volta à fila e as escritas condicionais do processador completam o trabalho (o ack depois de gravar continua valendo).
+
+**Como conferi.** Com pagamento lento (1,5 a 3 s) e carga do k6, `docker stop` no worker: log "esperando 5 mensagem(ns) em processamento", saída com código 0 em 3 s, nenhuma reserva presa em `PENDING` e nenhum 5xx. `npm test` segue verde.
+
+**Custo que aceito.** Derrubar uma réplica da API sob carga ainda pode devolver alguns `502` do nginx: ele reaproveita conexões ociosas (keepalive) com a réplica que está fechando e não reenvia POST. O cliente reenvia com a mesma `Idempotency-Key`, que é o papel da idempotência. Fechar isso exigiria tirar a réplica do balanceador antes (readiness mais espera), o que o nginx de código aberto não faz sozinho.
+
 ## Limitações conhecidas
 
 Pontos que aceito na versão atual, primeiro os da idempotência de `POST /events/:eventId/reservations`, depois os do worker. Nenhum deles quebra as regras de negócio: são casos em que a resposta demora ou difere do ideal, não em que um assento é vendido duas vezes ou uma chave cria duas reservas.

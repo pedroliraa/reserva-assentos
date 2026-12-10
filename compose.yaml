@@ -54,6 +54,7 @@ services:
   api:
     build: .
     command: ["node", "dist/api/main.js"]
+    stop_grace_period: 15s
     environment:
       MONGO_URI: mongodb://mongo:27017/reserva
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
@@ -88,6 +89,8 @@ services:
   worker:
     build: .
     command: ["node", "dist/worker/main.js"]
+    # Maior que o prazo de drenagem do consumidor (20 s). Ver DECISOES.md, decisão 11.
+    stop_grace_period: 30s
     environment:
       MONGO_URI: mongodb://mongo:27017/reserva
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672

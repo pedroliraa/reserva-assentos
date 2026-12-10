@@ -9,6 +9,9 @@ async function bootstrap() {
     logger: new JsonLogger('api'),
   });
   configureApp(app);
+  // SIGTERM: o Nest para de aceitar conexões, espera as requisições em andamento
+  // e só então fecha Mongo e RabbitMQ.
+  app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3000);
 
   // O nginx reaproveita conexões ociosas com a API (keepalive). O Node fecha

@@ -93,7 +93,7 @@ cliente ─▶ nginx :8080 ─▶ api x3 ──▶ MongoDB   (eventos, assentos,
 - **Idempotência**: coleção `idempotency_keys` com índice único `(eventId, key)`; `409` imediato para chave em processamento, `422` para corpo diferente.
 - **Evento**: `version` + `ETag`; `PATCH` com `If-Match` condicional à versão (`412` / `428`). Reservas não mudam a versão.
 - **Worker**: consome `reservations.created`, simula o pagamento, grava com `updateOne` condicional `PENDING → CONFIRMED/CANCELLED` e só então dá **ack**. Falhas inesperadas: até 5 tentativas e depois `reservations.dlq`. Uma **varredura** (em todo worker, sem coordenação) republica reservas `PENDING` antigas, expira as que nunca são decididas e libera assentos `HELD` órfãos, então nada fica `PENDING` para sempre nem se a API cair entre gravar e publicar.
-- **Observabilidade**: imagem tudo-em-um `grafana/otel-lgtm`; traces HTTP com contexto propagado API → RabbitMQ → worker; métricas por rota e de negócio; logs JSON com `trace_id`. Dashboard versionado em `observabilidade/dashboards/reserva-assentos.json`.
+- **Observabilidade**: imagem tudo-em-um `grafana/otel-lgtm` (escolhida em vez de Prometheus, Loki, Tempo e collector separados porque cabe no orçamento de 2 vCPUs e 7 GB e vem com as fontes de dados provisionadas; justificativa e custo na decisão 3 do [`DECISOES.md`](DECISOES.md)); traces HTTP com contexto propagado API → RabbitMQ → worker; métricas por rota e de negócio; logs JSON com `trace_id`. Dashboard versionado em `observabilidade/dashboards/reserva-assentos.json`.
 - **Recursos**: cada serviço tem limites de CPU e memória; a stack inteira usa cerca de 2 GB de RAM (DECISOES.md, decisão 8).
 
 ## Decisões, alternativas e trade-offs
@@ -145,7 +145,7 @@ Os p95 do double-booking são altos porque 100 VUs disputam um mesmo documento d
 
 Usei o **Claude** (Anthropic): o Claude Code, dentro do repositório, para escrever e alterar código e testes, e o chat do Claude como tutor, para planejar as fases e explicar cada peça (NestJS, MongoDB, RabbitMQ, nginx, k6, OpenTelemetry). Os commits com a assinatura de co-autor do Claude refletem isso.
 
-Como trabalhei: defini o plano por fases (`PLANO.md`) e registrei as decisões e alternativas (`DECISOES.md`) antes de implementar; pedi ao Claude uma peça pequena por vez, começando pelo teste que falha; revisei os diffs; e conferi o resultado rodando a stack e os cenários do k6 e do caos. Os pontos que mais cuidei foram as garantias que dependem do banco (assento nunca vendido duas vezes, tudo-ou-nada, idempotência, `If-Match`) que escrevi à mão e o ack do worker depois de gravar.
+Como trabalhei: eu defini as regras e as decisões (por exemplo, assentos num documento por evento para a atomicidade, e o ack do worker só depois de gravar), registrei as alternativas em `DECISOES.md` e o plano por fases em `PLANO.md`; pedi ao Claude uma peça pequena por vez, começando pelo teste que falha; revisei o que o Claude Code gerou; e validei rodando os testes, o k6 e o chaos. Não digitei todo o código: a maior parte foi gerada pelo Claude Code e revisada por mim, e o que mais me preocupei em entender foram as garantias que dependem do banco (assento nunca vendido duas vezes, tudo-ou-nada, idempotência, `If-Match`) e o ack do worker.
 
 ## Estrutura
 
