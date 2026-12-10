@@ -1,0 +1,47 @@
+{
+  "uid": "reserva-assentos",
+  "title": "Reserva de Assentos",
+  "tags": ["reserva-assentos"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Fase 3: infra no ar",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Dashboard provisionado por arquivo (`observabilidade/dashboards/`). Fontes de dados Prometheus, Tempo e Loki vêm do próprio Grafana. Os painéis de latência, taxa e erros por rota e as métricas de negócio entram na Fase 4, com a instrumentação OpenTelemetry da API e do worker."
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Requisições por rota (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count[1m]))",
+          "legendFormat": "{{http_route}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Logs da aplicação",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "loki", "uid": "loki" }, "expr": "{service_name=~\".+\"}" }
+      ]
+    }
+  ]
+}
