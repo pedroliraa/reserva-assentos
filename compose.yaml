@@ -31,6 +31,7 @@ services:
   # As réplicas só são acessadas pelo nginx, pela rede interna do compose.
   api:
     build: .
+    command: ["node", "dist/api/main.js"]
     environment:
       MONGO_URI: mongodb://mongo:27017/reserva
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
