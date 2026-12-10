@@ -9,6 +9,7 @@ import {
 } from '../reservations/reservation.model';
 import { PaymentSimulator } from './payment-simulator';
 import { PaymentProcessor } from './payment.processor';
+import { QueueDepthGauge } from './queue-depth';
 import { ReservationsConsumer } from './reservations.consumer';
 import { Sweeper } from './sweeper';
 
@@ -34,6 +35,7 @@ import { Sweeper } from './sweeper';
   providers: [
     PaymentSimulator,
     PaymentProcessor,
+    QueueDepthGauge,
     ReservationsConsumer,
     Sweeper,
   ],

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { withPublishSpan } from '../telemetry/amqp-tracing';
 import { AmqpConnection } from './amqp-connection';
 import {
   ATTEMPT_HEADER,
@@ -21,20 +22,25 @@ export class ReservationsPublisher {
     attempt = 1,
   ): Promise<void> {
     const channel = await this.amqp.channel();
-    await new Promise<void>((resolve, reject) => {
-      channel.publish(
-        '',
-        RESERVATIONS_CREATED_QUEUE,
-        Buffer.from(JSON.stringify(message)),
-        {
-          persistent: true,
-          contentType: 'application/json',
-          messageId: message.reservationId,
-          headers: { [ATTEMPT_HEADER]: attempt },
-        },
-        (error: unknown) => (error ? reject(toError(error)) : resolve()),
-      );
-    });
+    await withPublishSpan(
+      RESERVATIONS_CREATED_QUEUE,
+      { [ATTEMPT_HEADER]: attempt },
+      (headers) =>
+        new Promise<void>((resolve, reject) => {
+          channel.publish(
+            '',
+            RESERVATIONS_CREATED_QUEUE,
+            Buffer.from(JSON.stringify(message)),
+            {
+              persistent: true,
+              contentType: 'application/json',
+              messageId: message.reservationId,
+              headers,
+            },
+            (error: unknown) => (error ? reject(toError(error)) : resolve()),
+          );
+        }),
+    );
   }
 }
 

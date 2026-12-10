@@ -6,6 +6,7 @@ import { AppException } from '../common/app.exception';
 import { describeError } from '../common/describe-error';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { eventNotFound } from '../events/events.service';
+import { reservationsCreated } from '../telemetry/metrics';
 import { ReservationsPublisher } from '../messaging/reservations.publisher';
 import {
   KEY_LOCK_MS,
@@ -252,12 +253,14 @@ export class ReservationsService {
     if (!held) throw await this.holdFailure(eventId, seatIds);
 
     try {
-      return await this.reservations.create({
+      const created = await this.reservations.create({
         _id: id,
         eventId: new Types.ObjectId(eventId),
         seatIds,
         status: 'PENDING',
       });
+      reservationsCreated.add(1);
+      return created;
     } catch (error) {
       let existing: ReservationDoc | null;
       try {
