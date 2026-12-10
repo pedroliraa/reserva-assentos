@@ -38,11 +38,30 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      # npm test = unitários + e2e (MongoDB e RabbitMQ reais, dos services acima)
       - run: npm test
-      - run: npm run test:e2e
 
   docker-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t reserva-assentos:ci .
+
+  # Sobe a stack completa com o comando oficial e roda os cenários do desafio.
+  stack:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sobe a stack (3 api, 2 worker)
+        run: docker compose up -d --build --scale api=3 --scale worker=2 --wait --wait-timeout 300
+      - name: k6 (double-booking, lost-update, idempotency)
+        run: |
+          for s in double-booking lost-update idempotency; do
+            docker run --rm --network host -v "$PWD/k6:/scripts:ro" grafana/k6:2.4.0 run /scripts/$s.js
+          done
+      - name: chaos.sh
+        run: bash scripts/chaos.sh
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --tail 200
