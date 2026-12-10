@@ -132,7 +132,8 @@ services:
   # (Prometheus, Tempo, Loki) já vêm provisionadas pela imagem; só adicionamos
   # o provedor e o JSON do nosso dashboard.
   lgtm:
-    image: grafana/otel-lgtm:latest
+    # Fixada pelo digest (era :latest): é a versão em que a Fase 4 foi validada.
+    image: grafana/otel-lgtm@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1
     ports:
       - "3000:3000"
     environment:
