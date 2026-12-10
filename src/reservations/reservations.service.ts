@@ -5,6 +5,7 @@ import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { eventNotFound } from '../events/events.service';
+import { ReservationsPublisher } from '../messaging/reservations.publisher';
 import {
   KEY_LOCK_MS,
   bodyHash,
@@ -44,7 +45,42 @@ export class ReservationsService {
     private readonly reservations: Model<ReservationDoc>,
     private readonly eventSeats: EventSeatsRepository,
     private readonly keys: IdempotencyKeysRepository,
+    private readonly publisher: ReservationsPublisher,
   ) {}
+
+  /**
+   * Reserva (ou reenvio idempotente) e, se ela ainda estiver PENDING, publica
+   * na fila do pagamento. Também republica no reenvio: se a réplica que gravou
+   * caiu antes de publicar, o reenvio do cliente repõe a mensagem.
+   */
+  async create(
+    eventId: string,
+    key: string,
+    seatIds: string[],
+  ): Promise<ReservationResponse> {
+    const reservation = await this.reserveOnce(eventId, key, seatIds);
+    await this.announce(reservation);
+    return reservation;
+  }
+
+  /**
+   * Falha ao publicar não desfaz nada: a reserva já existe e a varredura de
+   * PENDING antigas repõe a mensagem. Duplicatas são inofensivas, porque o
+   * worker faz transições condicionais.
+   */
+  private async announce(reservation: ReservationResponse): Promise<void> {
+    if (reservation.status !== 'PENDING') return;
+    try {
+      await this.publisher.publishReservationCreated({
+        reservationId: reservation.id,
+        eventId: reservation.eventId,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Reserva ${reservation.id} gravada mas não publicada; a varredura repõe: ${describe(error)}`,
+      );
+    }
+  }
 
   /**
    * Reserva tudo-ou-nada e idempotente por (evento, Idempotency-Key).
@@ -53,7 +89,7 @@ export class ReservationsService {
    * 3. Marca a chave DONE; em falha certa apaga a chave, em falha incerta a
    *    deixa vencer para a próxima tentativa resolver.
    */
-  async create(
+  private async reserveOnce(
     eventId: string,
     key: string,
     seatIds: string[],
@@ -333,6 +369,23 @@ function isCertainFailure(error: unknown): boolean {
     error instanceof AppException &&
     (error.code === 'SEAT_UNAVAILABLE' || error.code === 'NOT_FOUND')
   );
+}
+
+/** Mensagem legível; AggregateError (ex.: ECONNREFUSED em IPv4 e IPv6) vem
+ * com message vazia, então junta as mensagens internas. */
+function describe(error: unknown): string {
+  // Checa a forma, não a classe: erros de outro realm (vm do Jest) falham no
+  // instanceof.
+  if (typeof error !== 'object' || error === null) return String(error);
+  const { message, name, errors } = error as {
+    message?: string;
+    name?: string;
+    errors?: unknown;
+  };
+  if (Array.isArray(errors) && errors.length > 0) {
+    return errors.map(describe).join('; ');
+  }
+  return message || name || 'erro sem mensagem';
 }
 
 function reservationNotFound(): AppException {
