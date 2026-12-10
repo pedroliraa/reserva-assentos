@@ -23,6 +23,8 @@ const PREFETCH = 5;
 const MAX_ATTEMPTS = 5;
 /** Espera entre tentativas de (re)conectar ao broker. */
 const RECONNECT_DELAY_MS = 2_000;
+/** Quanto esperar as mensagens em processamento no desligamento (< stop_grace_period do compose). */
+const DRAIN_TIMEOUT_MS = 20_000;
 
 /**
  * Consome reservations.created com ack manual. O ack só vem depois que o
@@ -36,6 +38,10 @@ export class ReservationsConsumer
   private readonly logger = new Logger(ReservationsConsumer.name);
   private stopping = false;
   private reconnectTimer: NodeJS.Timeout | undefined;
+  private channel: ConfirmChannel | undefined;
+  private consumerTag: string | undefined;
+  /** Mensagens em processamento: o desligamento espera por elas. */
+  private readonly inFlight = new Set<Promise<void>>();
 
   constructor(
     private readonly amqp: AmqpConnection,
@@ -47,9 +53,40 @@ export class ReservationsConsumer
     void this.start();
   }
 
-  onModuleDestroy(): void {
+  /**
+   * Desligamento gracioso (SIGTERM): para de receber mensagens novas, espera as
+   * que já estão em processamento terminarem e darem ack, e só então a conexão
+   * AMQP fecha (AmqpConnection fecha em onApplicationShutdown, depois deste hook).
+   * Se estourar o prazo, o que faltou volta à fila e as escritas condicionais
+   * do processador completam o trabalho na reentrega.
+   */
+  async onModuleDestroy(): Promise<void> {
     this.stopping = true;
     clearTimeout(this.reconnectTimer);
+
+    try {
+      if (this.channel && this.consumerTag) {
+        await this.channel.cancel(this.consumerTag);
+      }
+    } catch {
+      // Canal já fechado: nada a cancelar.
+    }
+
+    if (this.inFlight.size === 0) return;
+    this.logger.log(
+      `Desligando: esperando ${this.inFlight.size} mensagem(ns) em processamento.`,
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, DRAIN_TIMEOUT_MS);
+    });
+    await Promise.race([Promise.allSettled(this.inFlight), timeout]);
+    clearTimeout(timer);
+    if (this.inFlight.size > 0) {
+      this.logger.warn(
+        `Prazo esgotado com ${this.inFlight.size} mensagem(ns) sem ack; voltam à fila.`,
+      );
+    }
   }
 
   private async start(): Promise<void> {
@@ -58,17 +95,24 @@ export class ReservationsConsumer
       const channel = await this.amqp.channel();
       channel.once('close', () => this.scheduleRestart('canal fechado'));
       await channel.prefetch(PREFETCH);
-      await channel.consume(
+      this.channel = channel;
+      const { consumerTag } = await channel.consume(
         RESERVATIONS_CREATED_QUEUE,
-        (msg) => void this.handle(channel, msg),
+        (msg) => this.track(this.handle(channel, msg)),
         { noAck: false },
       );
+      this.consumerTag = consumerTag;
       this.logger.log(
         `Consumindo ${RESERVATIONS_CREATED_QUEUE} (prefetch ${PREFETCH}).`,
       );
     } catch (error) {
       this.scheduleRestart(describeError(error));
     }
+  }
+
+  private track(work: Promise<void>): void {
+    this.inFlight.add(work);
+    void work.finally(() => this.inFlight.delete(work));
   }
 
   private scheduleRestart(reason: string): void {

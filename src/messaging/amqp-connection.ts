@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { connect, type ChannelModel, type ConfirmChannel } from 'amqplib';
 import {
@@ -21,7 +21,7 @@ interface Opened {
  * esquece-os: a chamada seguinte reconecta. É o único estado em memória.
  */
 @Injectable()
-export class AmqpConnection implements OnModuleDestroy {
+export class AmqpConnection implements OnApplicationShutdown {
   private readonly logger = new Logger(AmqpConnection.name);
   private opening: Promise<Opened> | null = null;
 
@@ -45,7 +45,8 @@ export class AmqpConnection implements OnModuleDestroy {
     return (await this.opening).channel;
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** Fecha por último: o consumidor do worker já esperou o que estava em processamento. */
+  async onApplicationShutdown(): Promise<void> {
     const opening = this.opening;
     this.opening = null;
     if (!opening) return;
