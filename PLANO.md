@@ -2,7 +2,7 @@
 
 Prazo: segunda 14/12 às 15h. Meta: sexta 11/12 à noite, funcionando a partir de um clone limpo.
 Fase atual: 7
-Próximo passo: Pedro roda o teste do zero na máquina dele, ajusta o texto de IA no README, faz a release e envia o e-mail.
+Próximo passo: Pedro traz o PR do desligamento gracioso, roda o teste do zero na máquina dele (stack, k6, chaos, `npm test`), faz a release 1.0.0 e envia o e-mail com a URL e o SHA.
 
 ## Fase 0 · Base, Git Flow, Claude Code e CI
 - [x] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
@@ -80,6 +80,16 @@ Próximo passo: Pedro roda o teste do zero na máquina dele, ajusta o texto de I
 - [ ] Repositório público (ou acesso dado à conta do enunciado); sem `.env` ou segredo no histórico
 - [ ] README e DECISOES.md coerentes com o código; PLANO.md sem item aberto
 - [ ] E-mail com a URL e o **SHA** do commit
+
+### Opcionais do enunciado
+- [x] Desligamento gracioso (SIGTERM)
+- [x] Trace contínuo API -> fila -> worker (decisão 9)
+- [x] DLQ com retentativas (sem backoff; ver limitações)
+- [ ] Opcional, não feito: `HOLD_TTL_SECONDS` (a varredura já expira reservas PENDING, mas por `SWEEP_MIN_AGE_SECONDS` e 5 republicações, sem esta variável)
+- [ ] Opcional, não feito: `PAYMENT_TRANSIENT_ERROR_RATE` com retry e backoff exponencial
+- [ ] Opcional, não feito: outbox transacional (a varredura republica PENDING antigas como rede de segurança)
+- [ ] Opcional, não feito: regras de alerta no Grafana
+- [ ] Opcional, não feito: ADRs separados (as decisões estão em `DECISOES.md`)
 
 ## Pendências
 - [x] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
