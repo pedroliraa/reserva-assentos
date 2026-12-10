@@ -73,12 +73,12 @@ Próximo passo: Pedro traz o PR do desligamento gracioso, roda o teste do zero n
 - [ ] `release/1.0.0` mergeada na `main`, SHA anotado
 
 ### Checklist final de entrega
-- [ ] `git clone` limpo + `docker compose up -d --build --scale api=3 --scale worker=2` sobe sem passo manual
-- [ ] `curl localhost:8080/health/ready` → 200; Grafana em :3000 abre com o dashboard
-- [ ] k6 (3 cenários) e `chaos.sh` passam; nenhuma reserva em PENDING depois
-- [ ] `npm test` verde; CI verde no SHA entregue
-- [ ] Repositório público (ou acesso dado à conta do enunciado); sem `.env` ou segredo no histórico
-- [ ] README e DECISOES.md coerentes com o código; PLANO.md sem item aberto
+- [x] `git clone` limpo + `docker compose up -d --build --scale api=3 --scale worker=2` sobe sem passo manual
+- [x] `curl localhost:8080/health/ready` → 200; Grafana em :3000 abre com o dashboard
+- [x] k6 (3 cenários) e `chaos.sh` passam; nenhuma reserva em PENDING depois
+- [x] `npm test` verde; CI verde no SHA entregue
+- [x] Repositório público (ou acesso dado à conta do enunciado); sem `.env` ou segredo no histórico
+- [x] README e DECISOES.md coerentes com o código; PLANO.md sem item aberto
 - [ ] E-mail com a URL e o **SHA** do commit
 
 ### Opcionais do enunciado
