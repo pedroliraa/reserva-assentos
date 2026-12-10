@@ -53,6 +53,8 @@ services:
       PORT: "3000"
       NODE_OPTIONS: --max-old-space-size=192
       OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      # Fração dos traces gravados (a API decide; o worker segue). DECISOES.md, decisão 9.
+      OTEL_TRACES_SAMPLE_RATIO: ${OTEL_TRACES_SAMPLE_RATIO:-0.25}
     deploy:
       resources:
         limits: { cpus: "0.4", memory: 256m }
@@ -89,6 +91,8 @@ services:
       SWEEP_MIN_AGE_SECONDS: ${SWEEP_MIN_AGE_SECONDS:-30}
       NODE_OPTIONS: --max-old-space-size=160
       OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      # Fração dos traces gravados (a API decide; o worker segue). DECISOES.md, decisão 9.
+      OTEL_TRACES_SAMPLE_RATIO: ${OTEL_TRACES_SAMPLE_RATIO:-0.25}
     deploy:
       replicas: 2
       resources:
