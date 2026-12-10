@@ -128,11 +128,18 @@ describe('Reservations (e2e)', () => {
       expect((await contadores(id)).held).toBe(1);
     });
 
-    it('409 para assento que não existe no evento', async () => {
+    it('400 para assento que não existe no evento (enunciado: inexistente = 400)', async () => {
       const id = await novoEvento();
       const res = await reservar(id, ['Z99']);
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe('SEAT_UNAVAILABLE');
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('400 e nada reservado quando um assento existe e outro não (tudo-ou-nada)', async () => {
+      const id = await novoEvento();
+      const res = await reservar(id, ['A1', 'Z99']);
+      expect(res.status).toBe(400);
+      expect((await contadores(id)).held).toBe(0);
     });
 
     it('400 sem Idempotency-Key', async () => {
