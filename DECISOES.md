@@ -47,6 +47,24 @@ Cada serviço tem `limits` (teto) e `reservations` (garantido) em `deploy.resour
 
 O Mongo precisa de `--wiredTigerCacheSizeGB`: sem ele o WiredTiger dimensiona o cache pela RAM do host, ignorando o limite do contêiner. Os valores foram medidos com os cenários do k6 e o `chaos.sh` rodando; os de pico de CPU ficaram bem abaixo dos tetos. Se o Mongo virar gargalo em carga maior, é o primeiro candidato a ganhar CPU, tirando de `lgtm`.
 
+## 9. Telemetria: OpenTelemetry por pacotes soltos, amostragem de 25% e propagação manual na fila
+
+**Escolha.** API e worker enviam traces, métricas e logs por OTLP/HTTP para o `lgtm` (decisão 3). A configuração fica em `src/telemetry/start-telemetry.ts` e roda como **primeiro import** do `main.ts` (`src/api/otel.ts`, `src/worker/otel.ts`), porque as instrumentações trocam as funções de `http`, `express` e `mongodb` no momento do `require`. Sem `OTEL_EXPORTER_OTLP_ENDPOINT` nada liga (testes e `start:dev` sem Grafana).
+
+**Por que pacotes soltos e não `@opentelemetry/sdk-node` + auto-instrumentations.** O pacote de auto-instrumentação carrega dezenas de instrumentações (DNS, fs, net, ...); cada uma consome memória e CPU num orçamento de 256 MB e 0,4 vCPU por réplica da API. Instalei só `http`, `express` e `mongodb`, que são o que o enunciado pede ver no trace. Express só emite o span do handler (sem um span por middleware).
+
+**Amostragem.** `ParentBased(TraceIdRatio(0,25))`, ajustável por `OTEL_TRACES_SAMPLE_RATIO`. A API decide e o worker segue a decisão que viaja no `traceparent`, então um trace nunca fica pela metade. Métricas e logs não são amostrados (são agregados / baratos). Rotas `/health/*` ficam fora de traces, métricas e logs, porque o nginx e o Docker as chamam a cada poucos segundos. Em demonstração, `OTEL_TRACES_SAMPLE_RATIO=1 docker compose up -d` mostra todos.
+
+**Propagação API -> RabbitMQ -> worker.** A instrumentação oficial do amqplib não cobre a versão 2 do pacote, então a propagação é manual e pequena (`src/telemetry/amqp-tracing.ts`): o publisher abre um span PRODUCER e injeta o `traceparent` nos headers da mensagem; o consumidor extrai e abre um span CONSUMER filho. Mensagens republicadas pela varredura não têm contexto e abrem um trace novo (a requisição original já terminou). Coberto por teste unitário.
+
+**Métrica HTTP própria.** O `instrumentation-http` não rotula a rota do Express (viraria `GET` sem caminho, ou o caminho cru com cardinalidade infinita). Um middleware (`http-metrics.ts`) mede a latência com `req.route.path` (`/events/:id`; rota inexistente vira `UNMATCHED`) e as métricas do instrumentation-http são descartadas por uma view. Nada fica em memória do processo além dos acumuladores do SDK, que o Prometheus soma entre réplicas.
+
+**Métricas de negócio.** `reservations.created` (só reserva nova, não reenvio), `reservations.decided{status}` (só quem ganha a transição condicional conta, então reentrega não conta em dobro), `reservations.expired`, `reservations.decision.duration` (criação -> decisão), `app.errors{code}` (conflitos por código do contrato) e `reservations.queue.depth{queue}`. A profundidade da fila vem da API de gestão do RabbitMQ (`:15672`), não de um `checkQueue` AMQP: este fecharia o canal do consumidor se a fila não existisse.
+
+**Logs.** `JsonLogger` (Nest `LoggerService`) escreve uma linha JSON por evento no stdout e envia o mesmo texto ao Loki por OTLP, com `trace_id` e `span_id` quando há span ativo. Uma linha por requisição HTTP (método, rota, status, ms) também sai por ele.
+
+**Custo que aceito.** Não medi o overhead em 2 vCPUs sob carga pesada (ver PR); os limites de memória e `--max-old-space-size` não foram alterados. Se faltar memória, o primeiro ajuste é baixar `OTEL_TRACES_SAMPLE_RATIO`. As métricas exportam a cada 10 s e os spans em lotes a cada 5 s, então o Grafana tem de 10 a 15 s de atraso.
+
 ## 4. Testes: Jest em ESM, build em CJS
 
 **Contexto.** O Nest 12 publica pacotes ESM-only. O Jest não carrega ESM por padrão e o ts-jest emitia CommonJS, então `npm test` falhava com "Must use import to load ES Module".
