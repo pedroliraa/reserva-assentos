@@ -36,7 +36,11 @@ services:
       - "5672:5672"
       - "15672:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # `gosu rabbitmq`: o healthcheck roda como root. Como root, o rabbitmq-diagnostics
+      # pode criar o /var/lib/rabbitmq/.erlang.cookie (0400, dono root) antes do
+      # broker subir; o broker (usuário rabbitmq) então falha com
+      # `.erlang.cookie: eacces`. Visto no Docker Desktop (Windows), onde o boot é lento.
+      test: ["CMD", "gosu", "rabbitmq", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10

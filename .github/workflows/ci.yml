@@ -64,4 +64,6 @@ jobs:
         run: bash scripts/chaos.sh
       - name: Logs em caso de falha
         if: failure()
-        run: docker compose logs --tail 200
+        run: |
+          docker compose logs --tail 80 nginx
+          docker compose logs --tail 60 api worker rabbitmq

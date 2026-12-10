@@ -10,5 +10,16 @@ async function bootstrap() {
   });
   configureApp(app);
   await app.listen(process.env.PORT ?? 3000);
+
+  // O nginx reaproveita conexões ociosas com a API (keepalive). O Node fecha
+  // conexão ociosa após 5 s por padrão; se fechar justo quando o nginx reusa,
+  // o nginx devolve 502 e não reenvia POST/PATCH. Com o Node esperando mais que
+  // o nginx (keepalive_timeout 30s no upstream), quem fecha primeiro é o nginx.
+  const server = app.getHttpServer() as {
+    keepAliveTimeout: number;
+    headersTimeout: number;
+  };
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 }
 void bootstrap();
