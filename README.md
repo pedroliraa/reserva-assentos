@@ -145,9 +145,7 @@ Os p95 do double-booking são altos porque 100 VUs disputam um mesmo documento d
 
 Usei o **Claude** (Anthropic): o Claude Code, dentro do repositório, para escrever e alterar código e testes, e o chat do Claude como tutor, para planejar as fases e explicar cada peça (NestJS, MongoDB, RabbitMQ, nginx, k6, OpenTelemetry). Os commits com a assinatura de co-autor do Claude refletem isso.
 
-Como trabalhei: defini o plano por fases (`PLANO.md`) e registrei as decisões e alternativas (`DECISOES.md`) antes de implementar; pedi ao Claude uma peça pequena por vez, começando pelo teste que falha; revisei os diffs; e conferi o resultado rodando a stack e os cenários do k6 e do caos. Os pontos que mais cuidei foram as garantias que dependem do banco (assento nunca vendido duas vezes, tudo-ou-nada, idempotência, `If-Match`) e o ack do worker depois de gravar.
-
-<!-- Pedro: ajuste este parágrafo ao que é verdade para você (o que revisou, o que escreveu à mão, o que ainda está estudando). Na entrevista, a honestidade pesa mais que o texto. -->
+Como trabalhei: defini o plano por fases (`PLANO.md`) e registrei as decisões e alternativas (`DECISOES.md`) antes de implementar; pedi ao Claude uma peça pequena por vez, começando pelo teste que falha; revisei os diffs; e conferi o resultado rodando a stack e os cenários do k6 e do caos. Os pontos que mais cuidei foram as garantias que dependem do banco (assento nunca vendido duas vezes, tudo-ou-nada, idempotência, `If-Match`) que escrevi à mão e o ack do worker depois de gravar.
 
 ## Estrutura
 
