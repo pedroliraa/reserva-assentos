@@ -342,6 +342,16 @@ export class ReservationsService {
     const states = await this.eventSeats.findStates(eventId, seatIds);
     if (!states) return eventNotFound();
 
+    // Assento que não existe no evento é pedido inválido (400), não conflito.
+    const missing = seatIds.find((s) => !states[s]);
+    if (missing) {
+      return new AppException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        `Assento ${missing} não existe neste evento.`,
+      );
+    }
+
     const taken = seatIds.find((s) => states[s]?.status !== 'AVAILABLE');
     return new AppException(
       HttpStatus.CONFLICT,
@@ -359,7 +369,9 @@ function isCertainFailure(error: unknown): boolean {
   if (error instanceof ReservationAborted) return true;
   return (
     error instanceof AppException &&
-    (error.code === 'SEAT_UNAVAILABLE' || error.code === 'NOT_FOUND')
+    (error.code === 'SEAT_UNAVAILABLE' ||
+      error.code === 'NOT_FOUND' ||
+      error.code === 'VALIDATION_ERROR')
   );
 }
 
