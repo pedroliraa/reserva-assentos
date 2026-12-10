@@ -1,0 +1,13 @@
+# Provedor de dashboards do Grafana: carrega todo JSON da pasta abaixo ao subir.
+# O dashboard fica versionado em observabilidade/dashboards/ (sem cliques).
+apiVersion: 1
+
+providers:
+  - name: "Reserva de Assentos"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/dashboards/reserva
+      foldersFromFilesStructure: false
