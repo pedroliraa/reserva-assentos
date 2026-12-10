@@ -20,10 +20,12 @@ services:
       - mongo-data:/data/db
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      # Tolerante a máquina lenta (Docker Desktop no Windows): falhas durante o
+      # start_period não contam, e depois dele há 20 x 5 s de tolerância.
       interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 10s
+      retries: 20
+      start_period: 60s
 
   # 5672: AMQP (API publica, worker consome). 15672: painel de gestão (guest/guest).
   rabbitmq:
@@ -41,10 +43,11 @@ services:
       # broker subir; o broker (usuário rabbitmq) então falha com
       # `.erlang.cookie: eacces`. Visto no Docker Desktop (Windows), onde o boot é lento.
       test: ["CMD", "gosu", "rabbitmq", "rabbitmq-diagnostics", "-q", "ping"]
+      # O broker leva mais de 1 min para subir em máquina lenta (limite de 0,5 CPU).
       interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
 
   # Sem container_name e sem ports: é o que permite --scale api=3.
   # As réplicas só são acessadas pelo nginx, pela rede interna do compose.
@@ -76,8 +79,8 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health/ready"]
       interval: 5s
       timeout: 3s
-      retries: 5
-      start_period: 15s
+      retries: 20
+      start_period: 60s
     restart: unless-stopped
 
   # Mesma imagem da API, outra entrada: sem HTTP, sem porta, sem healthcheck
