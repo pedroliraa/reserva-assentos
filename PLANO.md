@@ -66,13 +66,11 @@ Próximo passo: Pedro roda o teste do zero na máquina dele, ajusta o texto de I
 - [x] k6: double-booking, lost-update, idempotency, load (resultados no README, seção Validação)
 - [x] chaos.sh e chaos-full.sh
 - [x] Fase 4 validada com a stack no ar: Prometheus, Loki, Tempo e dashboard conferidos
-- [ ] Teste do zero na máquina do Pedro (clone limpo, comando exato, Docker Desktop e Git Bash)
+- [ ] Teste do zero na máquina (clone limpo, comando exato, Docker Desktop e Git Bash)
 
 ## Fase 7 · Entrega
 - [x] README (como rodar, decisões e alternativas, limitações, como usei IA)
-- [ ] Pedro ajusta o parágrafo "Como usei IA" ao que é verdade para ele
 - [ ] `release/1.0.0` mergeada na `main`, SHA anotado
-- [ ] E-mail com URL e SHA
 
 ### Checklist final de entrega
 - [ ] `git clone` limpo + `docker compose up -d --build --scale api=3 --scale worker=2` sobe sem passo manual
