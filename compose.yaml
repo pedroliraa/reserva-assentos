@@ -33,11 +33,14 @@ services:
     build: .
     environment:
       MONGO_URI: mongodb://mongo:27017/reserva
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       PORT: "3000"
     expose:
       - "3000"
     depends_on:
       mongo:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       # wget do busybox sai com erro em respostas 4xx/5xx, então o 503 do
