@@ -1,5 +1,5 @@
 # Sobe Mongo, API e o balanceador:
-#   docker compose up --build --scale api=3
+#   docker compose up -d --build --scale api=3 --scale worker=2
 # A API fica em http://localhost:8080 (nginx distribui entre as réplicas).
 
 services:
@@ -14,17 +14,34 @@ services:
       retries: 10
       start_period: 10s
 
+  # 5672: AMQP (API publica, worker consome). 15672: painel de gestão (guest/guest).
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
   # Sem container_name e sem ports: é o que permite --scale api=3.
   # As réplicas só são acessadas pelo nginx, pela rede interna do compose.
   api:
     build: .
+    command: ["node", "dist/api/main.js"]
     environment:
       MONGO_URI: mongodb://mongo:27017/reserva
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       PORT: "3000"
     expose:
       - "3000"
     depends_on:
       mongo:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       # wget do busybox sai com erro em respostas 4xx/5xx, então o 503 do
@@ -34,6 +51,28 @@ services:
       timeout: 3s
       retries: 5
       start_period: 15s
+    restart: unless-stopped
+
+  # Mesma imagem da API, outra entrada: sem HTTP, sem porta, sem healthcheck
+  # HTTP. As réplicas competem pela fila; o ack só vem depois de gravar.
+  worker:
+    build: .
+    command: ["node", "dist/worker/main.js"]
+    environment:
+      MONGO_URI: mongodb://mongo:27017/reserva
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      PAYMENT_MIN_LATENCY_MS: ${PAYMENT_MIN_LATENCY_MS:-200}
+      PAYMENT_MAX_LATENCY_MS: ${PAYMENT_MAX_LATENCY_MS:-1500}
+      PAYMENT_DECLINE_RATE: ${PAYMENT_DECLINE_RATE:-0.2}
+      SWEEP_INTERVAL_SECONDS: ${SWEEP_INTERVAL_SECONDS:-10}
+      SWEEP_MIN_AGE_SECONDS: ${SWEEP_MIN_AGE_SECONDS:-30}
+    deploy:
+      replicas: 2
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: unless-stopped
 
   nginx:

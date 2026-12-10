@@ -31,8 +31,22 @@ export class ReservationDoc {
   @Prop()
   aborted?: boolean;
 
+  /**
+   * Internos, fora do contrato, da varredura do worker: quando a reserva
+   * PENDING foi republicada pela última vez e quantas republicações o broker
+   * confirmou. Esgotado o limite, a varredura a expira (CANCELLED).
+   */
+  @Prop()
+  republishedAt?: Date;
+
+  @Prop()
+  republishCount?: number;
+
   createdAt: Date;
   updatedAt: Date;
 }
 
 export const ReservationSchema = SchemaFactory.createForClass(ReservationDoc);
+
+// Varredura: PENDING mais antigas que N segundos.
+ReservationSchema.index({ status: 1, createdAt: 1 });

@@ -1,8 +1,8 @@
 # Plano
 
 Prazo: segunda 14/12 às 15h. Meta: sexta 11/12 à noite, funcionando a partir de um clone limpo.
-Fase atual: 2
-Próximo passo: worker e fila.
+Fase atual: 3
+Próximo passo: Fase 3 (infra completa).
 
 ## Fase 0 · Base, Git Flow, Claude Code e CI
 - [x] Repositório criado do template e clonado; README do enunciado movido para `docs/ENUNCIADO.md`
@@ -26,11 +26,12 @@ Próximo passo: worker e fila.
 - [x] compose com api x3, Mongo e nginx rodando em :8080
 
 ## Fase 2 · Worker e fila
-- [ ] API publica ReservationCreated
-- [ ] Worker com PAYMENT_MIN_LATENCY_MS, PAYMENT_MAX_LATENCY_MS e PAYMENT_DECLINE_RATE
-- [ ] Transições condicionais; ack depois de gravar
-- [ ] scripts/chaos.sh sem reserva presa em PENDING
-- [ ] Varredura de assentos órfãos (camada 2 da compensação): assentos HELD cujo
+- [x] API publica ReservationCreated
+- [x] Worker com PAYMENT_MIN_LATENCY_MS, PAYMENT_MAX_LATENCY_MS e PAYMENT_DECLINE_RATE
+- [x] Transições condicionais; ack depois de gravar
+- [x] scripts/chaos.sh sem reserva presa em PENDING (o do desafio, com k6, e o
+  scripts/chaos-full.sh, que também derruba uma API e confere venda dupla e contadores)
+- [x] Varredura de assentos órfãos (camada 2 da compensação): assentos HELD cujo
   `reservationId` não existe em `reservations`, ou é um tombstone (`aborted: true`), há
   mais de N segundos voltam a AVAILABLE com `EventSeatsRepository.release`.
   Cobre o que a camada 1 (upsert CANCELLED + release no catch do insert, já
@@ -38,6 +39,8 @@ Próximo passo: worker e fila.
   que também falha. Para "não existe", gravar antes um CANCELLED com upsert
   `$setOnInsert`, como na camada 1, para um insert atrasado não reaparecer.
   Condicional, então roda em qualquer worker sem coordenação.
+- [x] Varredura de reservas PENDING antigas: republica até 5 vezes e depois expira
+  (CANCELLED + release). DECISOES.md, decisão 6.
 
 ## Fase 3 · Infra completa
 - [ ] Serviços chamados exatamente `api` e `worker`
@@ -65,7 +68,9 @@ Próximo passo: worker e fila.
 - [ ] E-mail com URL e SHA
 
 ## Pendências
-- [ ] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
-- [ ] /health/ready: 503 e só 200 depois dos índices (`model.init()`)
-- [ ] Publicar na fila também no reenvio idempotente e no settle (outbox): uma réplica que cai entre gravar a reserva e publicar deixaria a reserva PENDING para sempre
-- [ ] Unitários de `parseIfMatch` e `bodyHash`
+- [x] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
+- [x] /health/ready: 503 e só 200 depois dos índices (`model.init()`)
+- [x] Publicar na fila também no reenvio idempotente e no settle (sem outbox: a varredura republica PENDING antigas): uma réplica que cai entre gravar a reserva e publicar deixaria a reserva PENDING para sempre
+- [x] Unitários de `parseIfMatch` e `bodyHash` (e e2e do worker e do 503 por índice ausente)
+- [ ] README: no Git Bash (Windows), rodar o `scripts/chaos.sh` com `MSYS_NO_PATHCONV=1`; sem isso o Git Bash converte o caminho `/scripts/chaos.js` do contêiner do k6 e o k6 não acha o script (já está em `test/README.md`; falta o README principal)
+- [x] e2e intermitente: às vezes o `beforeAll` de `reservations.e2e-spec.ts` passava dos 5 s padrão do Jest (visto 2 vezes, ambas logo após mudar arquivos). Resolvido com `"testTimeout": 20000` em `test/jest-e2e.json`

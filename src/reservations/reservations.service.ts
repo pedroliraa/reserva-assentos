@@ -3,8 +3,10 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'node:crypto';
 import { Model, Types } from 'mongoose';
 import { AppException } from '../common/app.exception';
+import { describeError } from '../common/describe-error';
 import { EventSeatsRepository } from '../events/event-seats.repository';
 import { eventNotFound } from '../events/events.service';
+import { ReservationsPublisher } from '../messaging/reservations.publisher';
 import {
   KEY_LOCK_MS,
   bodyHash,
@@ -15,6 +17,7 @@ import {
   IdempotencyKeysRepository,
   type KeyLease,
 } from './idempotency-keys.repository';
+import { insertTombstoneIfMissing } from './reservation-tombstone';
 import { ReservationDoc } from './reservation.model';
 import { ReservationResponse } from './reservations.schemas';
 
@@ -44,7 +47,42 @@ export class ReservationsService {
     private readonly reservations: Model<ReservationDoc>,
     private readonly eventSeats: EventSeatsRepository,
     private readonly keys: IdempotencyKeysRepository,
+    private readonly publisher: ReservationsPublisher,
   ) {}
+
+  /**
+   * Reserva (ou reenvio idempotente) e, se ela ainda estiver PENDING, publica
+   * na fila do pagamento. Também republica no reenvio: se a réplica que gravou
+   * caiu antes de publicar, o reenvio do cliente repõe a mensagem.
+   */
+  async create(
+    eventId: string,
+    key: string,
+    seatIds: string[],
+  ): Promise<ReservationResponse> {
+    const reservation = await this.reserveOnce(eventId, key, seatIds);
+    await this.announce(reservation);
+    return reservation;
+  }
+
+  /**
+   * Falha ao publicar não desfaz nada: a reserva já existe e a varredura de
+   * PENDING antigas repõe a mensagem. Duplicatas são inofensivas, porque o
+   * worker faz transições condicionais.
+   */
+  private async announce(reservation: ReservationResponse): Promise<void> {
+    if (reservation.status !== 'PENDING') return;
+    try {
+      await this.publisher.publishReservationCreated({
+        reservationId: reservation.id,
+        eventId: reservation.eventId,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Reserva ${reservation.id} gravada mas não publicada; a varredura repõe: ${describeError(error)}`,
+      );
+    }
+  }
 
   /**
    * Reserva tudo-ou-nada e idempotente por (evento, Idempotency-Key).
@@ -53,7 +91,7 @@ export class ReservationsService {
    * 3. Marca a chave DONE; em falha certa apaga a chave, em falha incerta a
    *    deixa vencer para a próxima tentativa resolver.
    */
-  async create(
+  private async reserveOnce(
     eventId: string,
     key: string,
     seatIds: string[],
@@ -257,27 +295,14 @@ export class ReservationsService {
     id: Types.ObjectId,
     seatIds: string[],
   ): Promise<ReservationDoc | null> {
-    const now = new Date();
-    const { upsertedCount } = await this.reservations
-      .updateOne(
-        { _id: id },
-        {
-          $setOnInsert: {
-            eventId: new Types.ObjectId(eventId),
-            seatIds,
-            status: 'CANCELLED',
-            aborted: true,
-            createdAt: now,
-            updatedAt: now,
-          },
-        },
-        // timestamps: false porque o Mongoose acrescentaria
-        // $set: { updatedAt } e alteraria a reserva quando ela já existe.
-        { upsert: true, timestamps: false },
-      )
-      .exec();
+    const inserted = await insertTombstoneIfMissing(
+      this.reservations,
+      id,
+      new Types.ObjectId(eventId),
+      seatIds,
+    );
 
-    if (upsertedCount === 0) {
+    if (!inserted) {
       const existing = await this.reservations.findById(id).lean().exec();
       if (existing && !existing.aborted) return existing;
     }

@@ -3,9 +3,9 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { EventsModule } from './events/events.module';
+import { EventsModule } from '../events/events.module';
 import { HealthModule } from './health/health.module';
-import { ReservationsModule } from './reservations/reservations.module';
+import { ReservationsModule } from '../reservations/reservations.module';
 
 @Module({
   imports: [
