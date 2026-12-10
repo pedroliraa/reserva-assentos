@@ -71,5 +71,6 @@ Próximo passo: Fase 3 (infra completa).
 - [x] Cobrir 503 do /health/ready (manual: docker stop mongo + curl; ou teste com Mongo derrubado)
 - [x] /health/ready: 503 e só 200 depois dos índices (`model.init()`)
 - [x] Publicar na fila também no reenvio idempotente e no settle (sem outbox: a varredura republica PENDING antigas): uma réplica que cai entre gravar a reserva e publicar deixaria a reserva PENDING para sempre
-- [ ] Unitários de `parseIfMatch` e `bodyHash`
-- [ ] README: no Git Bash (Windows), rodar o `scripts/chaos.sh` com `MSYS_NO_PATHCONV=1`; sem isso o Git Bash converte o caminho `/scripts/chaos.js` do contêiner do k6 e o k6 não acha o script
+- [x] Unitários de `parseIfMatch` e `bodyHash` (e e2e do worker e do 503 por índice ausente)
+- [ ] README: no Git Bash (Windows), rodar o `scripts/chaos.sh` com `MSYS_NO_PATHCONV=1`; sem isso o Git Bash converte o caminho `/scripts/chaos.js` do contêiner do k6 e o k6 não acha o script (já está em `test/README.md`; falta o README principal)
+- [ ] e2e intermitente: às vezes o `beforeAll` de `reservations.e2e-spec.ts` passa dos 5 s padrão do Jest (visto 2 vezes, ambas logo após mudar arquivos). Proposta: `"testTimeout": 20000` em `test/jest-e2e.json`
