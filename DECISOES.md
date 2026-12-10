@@ -53,9 +53,39 @@ Opções: imagem tudo-em-um do Grafana (`grafana/otel-lgtm`) ou Prometheus, Loki
 
 **Custo que aceito.** Uma escrita a mais por reserva e uma coleção que cresce sem limpeza. O cliente precisa tratar `409 IN_PROGRESS` reenviando depois. Os casos de borda estão em "Limitações conhecidas".
 
+## 6. Worker e varredura: ack depois de gravar, republicação limitada e expiração
+
+**Contexto.** Regra 5: a reserva nasce `PENDING` e nada fica `PENDING` para sempre. A mensagem pode se perder (publicação falha, réplica cai entre gravar e publicar), chegar duas vezes ou falhar sempre. Rodam 2 workers, sem estado em memória e sem coordenação entre eles.
+
+**Opções.** (A) Ack ao receber e processar depois: rápido, mas uma queda perde a mensagem. (B) Ack depois de gravar, com reentrega como mecanismo de recuperação e uma varredura periódica para o que nunca chegou à fila. (C) Outbox transacional na API (reserva e mensagem gravadas juntas no Mongo, um relay publica).
+
+**Escolha.** B.
+- O worker grava o status com `updateOne({ _id, status: 'PENDING' })`: só uma decisão vence, mesmo com duas entregas simultâneas. Depois acerta os assentos pelo status *atual* (CONFIRMED vende, CANCELLED libera), sempre condicional a "HELD por esta reserva". Isso vale mesmo quando a reserva já estava decidida: uma entrega que gravou o status e caiu antes dos assentos é completada pela próxima.
+- Ack só depois de gravar. Erro inesperado: republica com o header `x-attempt` + 1 e então dá ack na original; na 5ª tentativa, `nack` sem requeue e a mensagem vai para `reservations.dlq`. O contador viaja na mensagem porque a fila clássica não conta reentregas.
+- Varredura em todas as réplicas do worker (padrão: a cada 10 s, idade mínima de 30 s), em três passos:
+  - republica reservas `PENDING` antigas, reivindicando cada uma com `findOneAndUpdate` em `republishedAt`;
+  - depois de 5 republicações confirmadas pelo broker, expira a reserva (`CANCELLED` condicional em `PENDING`, depois `release`);
+  - resolve assentos HELD órfãos: reserva inexistente ganha tombstone por upsert `$setOnInsert` e é liberada; tombstone ou CANCELLED liberam; CONFIRMED vende. A idade do assento vem do horário embutido no ObjectId do `reservationId`, gerado antes do hold.
+- `republishCount` só sobe quando o broker confirma: um RabbitMQ fora do ar não gasta as tentativas.
+
+**Custo que aceito.** Mensagens duplicadas (o worker as trata como no-op), uma leitura periódica das reservas `PENDING` e dos assentos HELD em cada réplica, e reservas que expiram como `CANCELLED` se não forem decididas em cerca de 3 minutos. Sem outbox (C), a mensagem perdida só é reposta pela varredura, depois de pelo menos 30 s.
+
+## 7. Dois pontos de entrada em um projeto Nest: src/api e src/worker
+
+**Contexto.** A API e o worker são processos separados (3 réplicas de um, 2 do outro), mas usam o mesmo domínio: modelos, `EventSeatsRepository`, tombstone e RabbitMQ.
+
+**Opções.** (A) Monorepo do Nest CLI com `apps/api`, `apps/worker` e `libs/`. (B) Dois projetos separados, com o domínio copiado ou publicado como pacote. (C) Um projeto, um build e dois `main.ts`.
+
+**Escolha.** C.
+- `src/api/` tem a entrada HTTP (`main.ts` com `NestFactory.create`, `AppModule`, `app.setup`, health). `src/worker/` tem `main.ts` com `createApplicationContext`: sem servidor HTTP e sem porta.
+- `src/events/`, `src/reservations/`, `src/messaging/` e `src/common/` ficam no meio e são importados pelos dois. O worker não importa nada de `src/api/`.
+- Uma imagem Docker. No compose, `api` roda `node dist/api/main.js` e `worker` roda `node dist/worker/main.js`.
+
+**Custo que aceito.** O worker carrega o `EventsModule` inteiro, inclusive o controller, que não é usado sem servidor HTTP. As dependências da API vão para a imagem do worker. A alternativa A separaria isso, mas traz mais configuração (`nest-cli` com projetos e caminhos) sem ganho para o teste.
+
 ## Limitações conhecidas
 
-Pontos da idempotência de `POST /events/:eventId/reservations` que aceito na versão atual. Nenhum deles quebra as regras 1 a 3: são casos em que a resposta demora ou difere do ideal, não em que um assento é vendido duas vezes ou uma chave cria duas reservas.
+Pontos que aceito na versão atual, primeiro os da idempotência de `POST /events/:eventId/reservations`, depois os do worker. Nenhum deles quebra as regras de negócio: são casos em que a resposta demora ou difere do ideal, não em que um assento é vendido duas vezes ou uma chave cria duas reservas.
 
 **Falha incerta trava a chave por até 30 s.** Quando não dá para saber se a reserva foi gravada (o insert e o upsert de proteção falharam, ou houve timeout no `hold` ou no `markDone`), a chave não é apagada: fica `IN_PROGRESS` até o `lockedUntil` vencer. Nesse intervalo o cliente recebe `500` e, nos reenvios, `409 IDEMPOTENCY_KEY_IN_PROGRESS`; depois disso o reenvio assume a chave, resolve a reserva anterior e responde. O contrato permite o `409`. Apagar a chave nesse caso seria pior: se a reserva tivesse sido gravada, o reenvio receberia `409 SEAT_UNAVAILABLE` nos próprios assentos.
 
@@ -64,3 +94,13 @@ Pontos da idempotência de `POST /events/:eventId/reservations` que aceito na ve
 **`lockedUntil` usa o relógio da réplica.** A chave é gravada e comparada com o relógio do processo da API. Com réplicas em máquinas com relógios diferentes, uma chave poderia ser considerada vencida antes da hora e assumida enquanto a dona ainda trabalha (caindo no caso anterior). No compose todas as réplicas rodam na mesma máquina. Alternativa se precisar: comparar com `$$NOW`, o relógio do Mongo, em `$expr`.
 
 **As chaves nunca expiram.** A coleção `idempotency_keys` cresce uma linha por reserva tentada, sem limpeza. Para o volume do teste não importa. Alternativa: índice TTL apagando chaves `DONE` depois de um prazo (ex. 24 h), aceitando que um reenvio depois disso crie uma reserva nova.
+
+### Worker e varredura
+
+**Fila atrasada também é republicada.** Se uma mensagem espera mais que a idade mínima na fila, a varredura republica a reserva mesmo sem erro. A duplicata não muda nada, mas conta para o limite de 5: com mais de cerca de 3 minutos de atraso, a reserva expira como `CANCELLED`.
+
+**Tentativas sem espera entre elas.** O worker republica a mensagem com erro no fim da fila, sem atraso. Com o Mongo fora do ar, as 5 tentativas se esgotam em segundos e a mensagem vai para a DLQ; a varredura repõe a reserva depois. Alternativa: fila de espera com TTL e dead-letter de volta para a principal.
+
+**Leitura dos órfãos cresce com os eventos.** Cada rodada lê todos os eventos com assentos HELD, em todas as réplicas. Na escala do teste é barato; com milhares de eventos, pediria um índice em `counters.held` ou um marcador de horário por assento.
+
+**Relógio da réplica.** A idade mínima, a expiração e a idade dos órfãos (pelo ObjectId) usam o relógio do processo, como o `lockedUntil` da idempotência.
