@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readNumber } from './read-number';
 
 /**
  * Gateway de pagamento simulado: espera uma latência aleatória entre
@@ -32,10 +33,4 @@ export class PaymentSimulator {
     await sleep(this.minMs + Math.random() * (this.maxMs - this.minMs));
     return Math.random() >= this.declineRate;
   }
-}
-
-function readNumber(config: ConfigService, name: string): number {
-  const value = Number(config.getOrThrow<string>(name));
-  if (!Number.isFinite(value)) throw new Error(`${name} não é um número.`);
-  return value;
 }

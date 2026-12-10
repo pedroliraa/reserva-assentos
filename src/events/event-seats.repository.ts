@@ -3,6 +3,13 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { EventSeatsDoc, SeatState } from './event-seats.model';
 
+/** Assentos HELD de um evento por uma mesma reserva. */
+export interface HeldGroup {
+  eventId: string;
+  reservationId: string;
+  seatIds: string[];
+}
+
 /**
  * Operações no mapa de assentos de um evento, exportadas para outros módulos.
  * Cada método é uma operação atômica no documento do evento: os caminhos
@@ -63,6 +70,30 @@ export class EventSeatsRepository {
       .lean()
       .exec();
     return doc ? (doc.seats ?? {}) : null;
+  }
+
+  /**
+   * Assentos HELD de todos os eventos, agrupados por reserva, só para a
+   * varredura escolher o que fazer. É uma leitura: cada ação depois dela é um
+   * update condicional que confere o estado de novo.
+   */
+  async *findHeldGroups(): AsyncGenerator<HeldGroup> {
+    const cursor = this.eventSeats
+      .find({ 'counters.held': { $gt: 0 } }, { seats: 1 })
+      .lean()
+      .cursor();
+    for await (const doc of cursor) {
+      const groups = new Map<string, string[]>();
+      for (const [seatId, seat] of Object.entries(doc.seats ?? {})) {
+        if (seat.status !== 'HELD' || !seat.reservationId) continue;
+        const seatIds = groups.get(seat.reservationId) ?? [];
+        seatIds.push(seatId);
+        groups.set(seat.reservationId, seatIds);
+      }
+      for (const [reservationId, seatIds] of groups) {
+        yield { eventId: doc._id.toHexString(), reservationId, seatIds };
+      }
+    }
   }
 
   /**

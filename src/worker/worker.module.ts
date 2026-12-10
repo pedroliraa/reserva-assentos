@@ -10,6 +10,7 @@ import {
 import { PaymentSimulator } from './payment-simulator';
 import { PaymentProcessor } from './payment.processor';
 import { ReservationsConsumer } from './reservations.consumer';
+import { Sweeper } from './sweeper';
 
 /**
  * Processo do worker: Mongo e RabbitMQ, sem nada da API. Usa o domínio
@@ -30,6 +31,11 @@ import { ReservationsConsumer } from './reservations.consumer';
     EventsModule,
     MessagingModule,
   ],
-  providers: [PaymentSimulator, PaymentProcessor, ReservationsConsumer],
+  providers: [
+    PaymentSimulator,
+    PaymentProcessor,
+    ReservationsConsumer,
+    Sweeper,
+  ],
 })
 export class WorkerModule {}

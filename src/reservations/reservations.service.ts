@@ -17,6 +17,7 @@ import {
   IdempotencyKeysRepository,
   type KeyLease,
 } from './idempotency-keys.repository';
+import { insertTombstoneIfMissing } from './reservation-tombstone';
 import { ReservationDoc } from './reservation.model';
 import { ReservationResponse } from './reservations.schemas';
 
@@ -294,27 +295,14 @@ export class ReservationsService {
     id: Types.ObjectId,
     seatIds: string[],
   ): Promise<ReservationDoc | null> {
-    const now = new Date();
-    const { upsertedCount } = await this.reservations
-      .updateOne(
-        { _id: id },
-        {
-          $setOnInsert: {
-            eventId: new Types.ObjectId(eventId),
-            seatIds,
-            status: 'CANCELLED',
-            aborted: true,
-            createdAt: now,
-            updatedAt: now,
-          },
-        },
-        // timestamps: false porque o Mongoose acrescentaria
-        // $set: { updatedAt } e alteraria a reserva quando ela já existe.
-        { upsert: true, timestamps: false },
-      )
-      .exec();
+    const inserted = await insertTombstoneIfMissing(
+      this.reservations,
+      id,
+      new Types.ObjectId(eventId),
+      seatIds,
+    );
 
-    if (upsertedCount === 0) {
+    if (!inserted) {
       const existing = await this.reservations.findById(id).lean().exec();
       if (existing && !existing.aborted) return existing;
     }
